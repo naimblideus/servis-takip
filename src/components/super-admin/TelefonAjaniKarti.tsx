@@ -11,6 +11,7 @@ import { useBicim, useDil } from '@/lib/i18n/client';
 import { ajanMetni, doldurMetin } from '@/lib/telefon-ajani-metin';
 import type { HazirlikKodu, TaslakSayaci } from '@/lib/telefon-ajani';
 import type { KurulumKodu } from '@/lib/ses-cekirdek/retell-govde';
+import { EK_MODUL_FIYAT } from '@/lib/plan-pricing';
 
 interface Durum {
   acik: boolean;
@@ -21,6 +22,7 @@ interface Durum {
   retellHata: string | null;
   hazirlik: { kod: HazirlikKodu; tamam: boolean }[];
   sayac: { buAy: TaslakSayaci; toplam: TaslakSayaci };
+  modul: boolean;
 }
 
 export default function TelefonAjaniKarti({ id }: { id: string }) {
@@ -83,6 +85,14 @@ export default function TelefonAjaniKarti({ id }: { id: string }) {
 
       {d && (
         <div className="mt-3 text-sm text-gray-700 space-y-1">
+          <div className={d.modul ? '' : 'text-amber-700 font-semibold'}>
+            {doldurMetin(sa.modul, { durum: d.modul ? sa.modulAcik : sa.modulKapali })}
+          </div>
+          <div>
+            {doldurMetin(sa.fiyat, {
+              tutar: EK_MODUL_FIYAT.KARSILAYICI.aylik === null ? sa.fiyatYok : b.para(EK_MODUL_FIYAT.KARSILAYICI.aylik),
+            })}
+          </div>
           <div>{doldurMetin(sa.ajanDurumu, { durum: d.acik ? m.ayar.acik : m.ayar.kapali })}</div>
           <div>{doldurMetin(sa.sayac, { acilan: b.sayi(d.sayac.toplam.acilan), onaylanan: b.sayi(d.sayac.toplam.onaylanan) })}</div>
           {d.retellSenkronAt && <div>{doldurMetin(sa.sonGonderim, { zaman: b.tarihSaat(d.retellSenkronAt) })}</div>}

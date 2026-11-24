@@ -39,7 +39,7 @@ try {
 } finally {
   rmSync(g, { recursive: true, force: true });
 }
-const { MODULES, PLAN_MODULES, ALL_MODULE_KEYS, moduleForHref } = mod;
+const { MODULES, PLAN_MODULES, ALL_MODULE_KEYS, EK_MODULLER, moduleForHref } = mod;
 const { PLAN_PRICING, monthlyAmount } = fiyat;
 
 let gecti = 0, kaldi = 0;
@@ -59,7 +59,11 @@ console.log('\nPaketler\n');
   t('Kurumsal Profesyonel\'in her şeyini içeriyor', altKume(p, e), [...p].filter((x) => !e.has(x)));
   t('★ her basamak en az bir modül ekliyor', p.size > s.size && e.size > p.size, [s.size, p.size, e.size]);
   t('deneme her şeyi gösteriyor', ALL_MODULE_KEYS.every((k) => kume('trial').has(k)));
-  t('Kurumsal her modülü içeriyor', ALL_MODULE_KEYS.every((k) => e.has(k)));
+  // Ek modüller (KARŞILAYICI) paketin parçası değil, ayrı ücretle satılır: Kurumsal'a bile girmez.
+  const paketModulleri = ALL_MODULE_KEYS.filter((k) => !EK_MODULLER.includes(k));
+  t('Kurumsal her PAKET modülünü içeriyor (ek modüller hariç)', paketModulleri.every((k) => e.has(k)), paketModulleri.filter((k) => !e.has(k)));
+  t('★ ek modül hiçbir ücretli paketin varsayılanında yok (bedava verilmez)',
+    EK_MODULLER.length > 0 && EK_MODULLER.every((k) => ![s, p, e].some((x) => x.has(k))), EK_MODULLER);
 }
 
 // ── BAŞLANGIÇ YEM, PARA DÖNGÜSÜ PROFESYONEL'DE ──────────────────────────

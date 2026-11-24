@@ -97,7 +97,8 @@ const ON_EK = 'telefon-ajani-test-';
 await p.tenant.deleteMany({ where: { slug: { startsWith: ON_EK } } });
 const damga = Date.now();
 const son8 = String(damga).slice(-8);
-const bayi = await p.tenant.create({ data: { name: 'Ajan Test Bayi', slug: `${ON_EK}${damga}` } });
+// KARŞILAYICI ücretli ek modül: bayide yoksa ajan hiçbir koşulda çalışmaz (aşağıda ayrıca denetleniyor).
+const bayi = await p.tenant.create({ data: { name: 'Ajan Test Bayi', slug: `${ON_EK}${damga}`, plan: 'professional', modules: ['INVOICING', 'KARSILAYICI'] } });
 const tenantId = bayi.id;
 
 try {
@@ -129,6 +130,12 @@ try {
   t('★ aynı çağrıda iki istek → TEK taslak', taslaklar1.length === 1, taslaklar1.length);
   const ts1 = taslaklar1[0];
   t('iki cevap da "aldım" der (model susmaz)', r1.ok && r2.ok && /aldım/.test(r1.soyle) && /aldım/.test(r2.soyle), [r1, r2]);
+  t('★ KARŞILAYICI: taslağın kayıt numarası var ve iki cevap da AYNI numarayı söyler',
+    Number.isInteger(ts1?.kayitNo) && ts1.kayitNo > 0 && r1.soyle.includes(`kayıt numaranız ${ts1.kayitNo}`) && r2.soyle.includes(`numaranız ${ts1.kayitNo}`), [ts1?.kayitNo, r1.soyle, r2.soyle]);
+  // Farklı çağrılar aynı anda: numaralar çakışmaz.
+  const paralel = await Promise.all([0, 1, 2, 3, 4].map((i) => V.aracCalistir(b(`call-${damga}-p${i}`), 'taslak_ac', { ariza: `paralel ${i}` })));
+  const pNo = (await p.ajanTaslagi.findMany({ where: { tenantId, kaynakKimlik: { startsWith: `call-${damga}-p` } }, select: { kayitNo: true } })).map((x) => x.kayitNo);
+  t('★ aynı anda açılan 5 kayıt 5 FARKLI numara alır', paralel.every((x) => x.ok) && new Set(pNo).size === 5 && pNo.every((n) => Number.isInteger(n)), pNo);
   t('müşteri numaradan, cihaz söylenenden; iki arıza birleşti, acil kaldı',
     ts1?.customerId === musteri.id && ts1?.deviceId === cihaz.id && /Kağıt/.test(ts1?.arizaMetni) && /C6000/.test(ts1?.arizaMetni) && ts1?.acil === true, ts1);
 
@@ -164,7 +171,11 @@ try {
   const ts1Son = await p.ajanTaslagi.findUnique({ where: { id: ts1.id } });
   const acilan = await p.serviceTicket.findUnique({ where: { id: ts1Son.ticketId ?? '' } });
   t('taslak ONAYLANDI (yol TASLAK), fiş taslağa bağlı', ts1Son.durum === 'ONAYLANDI' && ts1Son.kapanisYolu === 'TASLAK' && Boolean(acilan));
-  t('acil taslak HIGH öncelikle açılır; fiş notu ajanı söyler', acilan?.priority === 'HIGH' && /Telefon ajanı/.test(acilan?.notes ?? ''), acilan?.priority);
+  t('acil taslak HIGH öncelikle açılır; fiş notu karşılayıcıyı ve kayıt numarasını söyler',
+    acilan?.priority === 'HIGH' && /Karşılayıcı/.test(acilan?.notes ?? '') && (acilan?.notes ?? '').includes(`AK-${ts1.kayitNo}`), [acilan?.priority, acilan?.notes]);
+  // Müşteri kayıt numarasıyla arayıp sorar: fişe dönüştüyse fişin durumu söylenir.
+  const kSor = await V.aracCalistir(b(`call-${damga}-k1`), 'fis_durumu', { fis_no: `AK-${ts1.kayitNo}` });
+  t('★ kayıt numarasıyla sorulan durum: fişe dönüştüğünü ve fiş numarasını söyler', kSor.soyle.includes(acilan?.ticketNumber ?? '???') && /fişine dönüştü/.test(kSor.soyle), kSor);
   t('fiş aşama geçmişi yazıldı', (await p.ticketStatusHistory.count({ where: { ticketId: acilan?.id ?? '' } })) === 1);
 
   // ── Onay ve ret aynı anda ───────────────────────────────────────────
@@ -181,6 +192,46 @@ try {
   const fark2 = (await p.serviceTicket.count({ where: { tenantId } })) - once2;
   t('★ onay ve retten yalnız biri geçer', yaris.filter((x) => x.status === 'fulfilled').length === 1, yaris.map((x) => x.status));
   t('★ sonuç tutarlı: onaylandıysa 1 fiş, reddedildiyse 0', (ts2Son.durum === 'ONAYLANDI' && fark2 === 1 && ts2Son.ticketId) || (ts2Son.durum === 'REDDEDILDI' && fark2 === 0 && !ts2Son.ticketId), { durum: ts2Son.durum, fark2 });
+
+  // ── İnsana devir kayda geçer ────────────────────────────────────────
+  console.log('\nİnsan çağrısı');
+  const cd = `call-${damga}-d1`;
+  const dv = await V.aracCalistir(b(cd), 'insana_devret', { sebep: 'fiyat', not: 'toner fiyatı soruyor' });
+  const dk = await p.ajanDevri.findFirst({ where: { tenantId, kanal: 'TELEFON', kaynakKimlik: cd } });
+  t('★ insana devir KAYDA GEÇER (sebep, not, sonuç, müşteri)',
+    dk?.sebep === 'fiyat' && dk?.not === 'toner fiyatı soruyor' && ['AKTARILDI', 'MESAI_DISI'].includes(dk?.sonuc) && dk?.customerId === musteri.id, dk);
+  t('aktarıldıysa model aktarır, mesai dışıysa söz vermeden kayıt alır', dk?.sonuc === 'AKTARILDI' ? dv.devret === true : dv.devret === false, [dk?.sonuc, dv]);
+  await V.aracCalistir(b(cd), 'insana_devret', { sebep: 'musteri_istedi' });
+  t('aynı çağrıda ikinci devir yeni satır açmaz', (await p.ajanDevri.count({ where: { tenantId, kaynakKimlik: cd } })) === 1);
+  const cBilinmeyen = `call-${damga}-d2`;
+  const bil = await V.aracCalistir(b(cBilinmeyen), 'olmayan_arac', {});
+  const bilK = await p.ajanDevri.findFirst({ where: { tenantId, kaynakKimlik: cBilinmeyen } });
+  t('★ asistan takıldı (bilinmeyen araç) → aktarır ve "hata" olarak kayda geçer', bil.devret === true && bilK?.sebep === 'hata', [bil, bilK]);
+
+  // ── Ücretli modül ve platform kapatması ─────────────────────────────
+  console.log('\nKarşılayıcı modülü');
+  await p.tenant.update({ where: { id: tenantId }, data: { modules: ['INVOICING'] } });
+  const km = await V.aracKiracisi(`ajan-test-${damga}`);
+  t('★ modül yoksa ajan açık düğmeye rağmen KAPALI sayılır', km?.acik === false && (await V.ajanAcikMi(tenantId)) === false, km);
+  t('★ modül yoksa gelen arama aktarma ajanına (bot konuşmaz, hat açık)',
+    JSON.stringify(await V.gelenAramaKarari(`+${hat}`)) === JSON.stringify({ call_inbound: { override_agent_id: `aktar-test-${damga}` } }));
+  const cm = `call-${damga}-m1`;
+  await V.gorusmeKaydet({ callId: cm, agentId: `ajan-test-${damga}`, arayanSon10: s10, baslangic: null, bitis: null, sureSn: 30, bitisSebebi: 'user_hangup', aktarildi: false, metin: 'Agent: merhaba' });
+  t('★ modül yoksa görüşme metni SAKLANMAZ', (await p.ajanGorusmesi.count({ where: { tenantId, callId: cm } })) === 0);
+  await p.telefonAjani.update({ where: { tenantId }, data: { acik: false } });
+  const modsuzAc = await V.ayarDegistir(tenantId, yonetici, { acik: true });
+  t('★ modül yoksa bayi düğmeyi AÇAMAZ (MODUL_YOK)', modsuzAc.ok === false && modsuzAc.kod === 'MODUL_YOK', modsuzAc);
+  await p.telefonAjani.update({ where: { tenantId }, data: { acik: true } });
+  await p.tenant.update({ where: { id: tenantId }, data: { modules: ['INVOICING', 'KARSILAYICI'] } });
+  await V.gorusmeKaydet({ callId: cm, agentId: `ajan-test-${damga}`, arayanSon10: s10, baslangic: null, bitis: null, sureSn: 30, bitisSebebi: 'user_hangup', aktarildi: false, metin: 'Agent: merhaba' });
+  const gk = await p.ajanGorusmesi.findFirst({ where: { tenantId, callId: cm } });
+  t('modül varken görüşme metni Servis\'te kalır (müşteriye bağlı)', gk?.metin === 'Agent: merhaba' && gk?.customerId === musteri.id && gk?.ajanTuru === 'ASIL', gk);
+  process.env.KARSILAYICI_KAPALI = '1';
+  t('★ platform acil kapatması: bütün bayilerde bot susar, hat aktarmaya',
+    (await V.aracKiracisi(`ajan-test-${damga}`))?.acik === false && (await V.ajanAcikMi(tenantId)) === false &&
+    JSON.stringify(await V.gelenAramaKarari(`+${hat}`)) === JSON.stringify({ call_inbound: { override_agent_id: `aktar-test-${damga}` } }));
+  delete process.env.KARSILAYICI_KAPALI;
+  t('kapatma kalkınca yeniden çalışır', (await V.ajanAcikMi(tenantId)) === true);
 
   // ── Kapalı ajan ─────────────────────────────────────────────────────
   console.log('\nKapalı ajan');

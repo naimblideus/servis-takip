@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import AjanTaslaklari from '@/components/AjanTaslaklari';
+import KarsilayiciDevirleri from '@/components/KarsilayiciDevirleri';
 import { useBicim, useDil } from '@/lib/i18n/client';
 import { ajanMetni, doldurMetin, numaraGoster } from '@/lib/telefon-ajani-metin';
 import type { HazirlikKodu, TaslakSayaci } from '@/lib/telefon-ajani';
@@ -27,6 +28,8 @@ interface AyarDurumu {
   hazirlik: { kod: HazirlikKodu; tamam: boolean }[];
   sayac: { buAy: TaslakSayaci; toplam: TaslakSayaci };
   yonetici: boolean;
+  modul: boolean;
+  platformKapali: boolean;
 }
 
 export default function TelefonAjaniSayfasi() {
@@ -111,6 +114,14 @@ export default function TelefonAjaniSayfasi() {
     <div style={{ padding: '1.5rem', maxWidth: '900px' }}>
       <h1 style={{ fontSize: '1.6rem', fontWeight: 800, margin: '0 0 0.35rem' }}>{m.baslik}</h1>
       <p style={{ color: '#6b7280', fontSize: '0.88rem', marginTop: 0, marginBottom: '1rem', lineHeight: 1.6 }}>{m.alt}</p>
+
+      {d?.platformKapali && (
+        <div role="status" style={{ background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', borderRadius: 8, padding: '0.6rem 0.8rem', marginBottom: '1rem', fontSize: '0.88rem', lineHeight: 1.5 }}>
+          {m.ayar.platformKapali}
+        </div>
+      )}
+
+      <KarsilayiciDevirleri />
 
       <AjanTaslaklari gecmisVar />
 

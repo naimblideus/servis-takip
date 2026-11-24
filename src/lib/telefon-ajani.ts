@@ -57,6 +57,102 @@ export const AKTAR_ARACI = 'yetkiliye_aktar';
 export const BITIR_ARACI = 'gorusmeyi_bitir';
 
 export const DEVIR_SEBEPLERI = ['fiyat', 'sikayet', 'musteri_istedi', 'anlasilmadi', 'diger'] as const;
+/** Kayda geçen sebepler: modelin seçebildikleri + 'hata' (asistan takıldı; modele SUNULMAZ). */
+export const DEVIR_KAYIT_SEBEPLERI = [...DEVIR_SEBEPLERI, 'hata'] as const;
+export type DevirSebebi = (typeof DEVIR_KAYIT_SEBEPLERI)[number];
+export type DevirSonucu = 'AKTARILDI' | 'MESAI_DISI' | 'AKTARMA_YOK' | 'BILDIRILDI';
+
+export function devirSebebi(v: unknown): DevirSebebi {
+  return (DEVIR_KAYIT_SEBEPLERI as readonly string[]).includes(v as string) ? (v as DevirSebebi) : 'diger';
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// KARŞILAYICI — ücretli ek modül kapısı
+// ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * Asistan (telefon + WhatsApp) yalnız bu modülü olan bayide çalışır. Modül
+ * yoksa HİÇBİR ŞEY değişmez: WhatsApp'ta eski otomatik cevap, telefonda
+ * yalnız aktarma ajanı. Aç/kapa (`TelefonAjani.acik`) bunun ÜSTÜNE bayinin
+ * kendi düğmesidir.
+ */
+export const KARSILAYICI_MODUL = 'KARSILAYICI' as const;
+
+/**
+ * Platform geneli acil kapatma: `KARSILAYICI_KAPALI=1`. Bütün bayilerde
+ * BOTU susturur, HATTI değil (gelen arama aktarma ajanına, WhatsApp mesajı
+ * gelen kutusuna). Tek hatalı komut metni bütün bayilerde aynı anda yanlış
+ * cümle kurdurabilir; tek tek bayi kapatmak dakikalar alır.
+ */
+export function platformKapali(env: Record<string, string | undefined>): boolean {
+  const v = (env.KARSILAYICI_KAPALI ?? '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'evet' || v === 'kapali';
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// KAYIT NUMARASI — müşteriye söylenen (AK-12). Fiş numarası DEĞİL.
+// ─────────────────────────────────────────────────────────────────────────
+
+export const KAYIT_ONEKI = 'AK';
+
+export function kayitNoGoster(n: number | null | undefined): string | null {
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? `${KAYIT_ONEKI}-${n}` : null;
+}
+
+/** "AK-12", "ak 12", "AK12" → '12'. Ön eksiz sayı burada ALINMAZ (o fiş numarası olabilir). */
+export function kayitNoCikar(metin: unknown): string | null {
+  if (typeof metin !== 'string') return null;
+  const m = metin.match(/(?<![\p{L}\d])AK[-\s]?(\d{1,7})(?!\d)/iu);
+  return m ? String(Number(m[1])) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ACİLİYET ve İNSAN İSTEĞİ (WhatsApp metni)
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Türkçe harfleri katla ve küçült, BOŞLUKLARI koru: "İŞ DURDU!" → "is durdu!". */
+function katla(s: unknown): string {
+  return String(s ?? '')
+    .toLocaleLowerCase('tr')
+    .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Metin işin durduğunu açıkça söylüyor mu ("acil", "iş durdu", "hiç
+ * çalışmıyor"). "Acil değil" sayılmaz. Emin olunamayan metin acil SAYILMAZ:
+ * o zaman müşteriye bir kez sorulur.
+ */
+export function acilIfadesi(metin: unknown): boolean {
+  const k = katla(metin);
+  if (!k) return false;
+  if (/\bacil\s+(degil|sayilmaz)\b/.test(k)) return false;
+  return /\bacil\b|\bacilen\b|\bis(imiz|im)?\s+durdu\b|\btamamen\s+durdu\b|\bhic\s+calismiyor\b|\bhemen\s+lazim\b|\bbugun\s+lazim\b/.test(k);
+}
+
+/**
+ * "İşiniz durdu mu?" sorusunun cevabı: true (acil), false (değil) ya da
+ * null (bu bir cevap değil — normal mesaj gibi işlenir).
+ */
+export function acilCevabi(metin: unknown): boolean | null {
+  const k = katla(metin).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!k || k.length > 40) return null;
+  if (/^(hayir|yok|degil|acil degil|durmadi|calisiyor|h)( |$)/.test(k)) return false;
+  if (/^(evet|evt|e|acil|acildir|durdu|is durdu|tamamen durdu|hic calismiyor)( |$)/.test(k)) return true;
+  return null;
+}
+
+/**
+ * Müşteri insanla görüşmek istiyor mu. Yanlış pozitifin bedeli küçük (bayiye
+ * fazladan bir işaret), yanlış negatifin bedeli büyük (müşteri duvara konuşur).
+ */
+export function insanIstegi(metin: unknown): boolean {
+  const k = katla(metin);
+  if (!k) return false;
+  return /yetkili(yle| ile| biri|ye bagla|ye ulas|nizle)|bir insan|insanla|gercek (bir )?(kisi|insan)|biriyle gorus|musteri temsilci|temsilciyle|\boperator|beni arayin|beni arar misiniz|beni arayabilir|telefonla gorus|robotla/.test(k);
+}
 
 // ─────────────────────────────────────────────────────────────────────────
 // CÜMLELER — müşteriye söylenen/yazılan (Türkçe; bayilerin müşterisi Türk)
@@ -88,7 +184,56 @@ export const CUMLE = {
   WA_CIHAZ_SOR:
     'Hangi cihaz olduğunu bilmemiz için cihazın modelini ya da üzerindeki etikette yazan seri numarasını yazar mısınız?',
   WA_TESEKKUR: 'Teşekkürler, bilgiyi kaydınıza ekledik.',
+  WA_ACIL_SOR: 'İşiniz tamamen durdu mu? EVET ya da HAYIR yazmanız yeterli.',
+  WA_ACIL_TAMAM: 'Teşekkürler, kaydınızı acil olarak işaretledik.',
+  WA_INSAN: 'Talebinizi yetkilimize ilettim. Size buradan ya da telefonla dönüş yapılacak.',
 } as const;
+
+// ─────────────────────────────────────────────────────────────────────────
+// KAYIT NUMARALI CÜMLELER (karşılayıcı)
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Seste: numara yalın söylenir ("kayıt numaranız 12"); ön ek okunuşta karışır. */
+export function sesTaslakAlindi(kayitNo: number | null): string {
+  if (!kayitNo) return CUMLE.TASLAK_ALINDI;
+  return `Arıza kaydınızı aldım, kayıt numaranız ${kayitNo}. Kaydı servis ekibimize ilettim. Başka bir konuda yardımcı olabilir miyim?`;
+}
+
+export function sesTaslakIslenmis(kayitNo: number | null): string {
+  if (!kayitNo) return CUMLE.TASLAK_ISLENMIS;
+  return `Bu görüşmedeki kaydınız ekibimize zaten iletildi, kayıt numaranız ${kayitNo}. Başka bir konuda yardımcı olabilir miyim?`;
+}
+
+export function waTaslakAlindi(kayitNo: number | null): string {
+  const no = kayitNoGoster(kayitNo);
+  return no ? `Arıza kaydınız alındı. Kayıt numaranız: ${no}\nKaydınız servis ekibimize iletildi.` : CUMLE.WA_TASLAK;
+}
+
+/** Bayi kaydı fişe çevirince müşteriye (yalnız WhatsApp'tan gelmiş kayıtta, 24 saat içinde). */
+export function waFisAcildi(kayitNo: number | null, fisNo: string): string {
+  const no = kayitNoGoster(kayitNo);
+  return no
+    ? `${no} numaralı arıza kaydınız için ${fisNo} numaralı servis fişi açıldı. Durumunu bu numarayla sorabilirsiniz.`
+    : `Arıza bildiriminiz için ${fisNo} numaralı servis fişi açıldı. Durumunu bu numarayla sorabilirsiniz.`;
+}
+
+/**
+ * Kayıt numarasıyla sorulan durum. BEKLIYOR → "onay bekliyor"; fişe
+ * dönüştüyse fişin durumu. Reddedilmiş / bulunamadı / başkasının → nötr
+ * cevap (çağıran yer `notrCevap` kullanır; burada null döner).
+ */
+export function kayitDurumCumlesi(
+  kanal: 'SES' | 'WA',
+  k: { kayitNo: number; durum: string; fis: { ticketNumber: string; status: string } | null },
+): string | null {
+  const no = kanal === 'SES' ? `Kayıt numarası ${k.kayitNo} olan kaydınız` : `${kayitNoGoster(k.kayitNo)} numaralı kaydınız`;
+  if (k.durum === 'BEKLIYOR') return `${no} servis ekibimizde, onay bekliyor.`;
+  if (k.durum === 'ONAYLANDI' && k.fis) {
+    const d = (kanal === 'SES' ? DURUM_SES : DURUM_WA)[k.fis.status] ?? 'güncellendi';
+    return `${no} ${k.fis.ticketNumber} numaralı servis fişine dönüştü. Durumu: ${d}.`;
+  }
+  return null;
+}
 
 /** Sesli fiş durumunda yalnız DURUM söylenir: marka/model/yer yok (numara taklit edilebilir). */
 const DURUM_SES: Record<string, string> = {
@@ -347,17 +492,23 @@ export function taslakBirlestir(eski: TaslakAlanlari, yeni: TaslakAlanlari): Req
 export type WaArizaKarari = { tur: 'TASLAK_EKLE'; taslakId: string } | { tur: 'TASLAK_AC' } | { tur: 'YOK' };
 export type WaKarar =
   | { tur: 'YOK' }
+  | { tur: 'INSAN'; ariza: WaArizaKarari }
   | { tur: 'TASLAK_TAMAMLA'; taslakId: string }
+  | { tur: 'ACIL_CEVAP'; taslakId: string; acil: boolean }
   | { tur: 'FIS_DURUMU'; fisNo: string; yoksa: WaArizaKarari }
+  | { tur: 'KAYIT_DURUMU'; kayitNo: string; yoksa: WaArizaKarari }
   | WaArizaKarari;
 
 /**
  * Gelen WhatsApp mesajıyla ne yapılır (ajan açıkken).
  *
  *  1. Müşteri tanınmadı → YOK. Hiçbir cevap, hiçbir taslak.
- *  2. Son 24 saatte cihaz sorulmuş açık taslak var → bu mesaj cevaptır.
- *  3. Fiş numarası var → durum sorgusu; bulunamazsa 4'e düşülür.
- *  4. Arıza bildirimi → son 24 saatte açık taslak varsa ona eklenir
+ *  2. Müşteri insan istiyor → INSAN (bayiye işaret; arıza da yazdıysa kayıt da açılır).
+ *  3. Son 24 saatte cihaz sorulmuş açık taslak var → bu mesaj cevaptır.
+ *  4. "İşiniz durdu mu" sorulmuş ve mesaj evet/hayır → ACIL_CEVAP. Cevap
+ *     değilse soru düşer, mesaj normal işlenir (müşteri soruyu atlayabilir).
+ *  5. Kayıt (AK-12) ya da fiş numarası → durum; bulunamazsa 6'ya düşülür.
+ *  6. Arıza bildirimi → son 24 saatte açık taslak varsa ona eklenir
  *     (müşteri arızayı üç mesajda anlatır; üç taslak açılmaz), yoksa yeni taslak.
  */
 export function waKarari(g: {
@@ -366,16 +517,24 @@ export function waKarari(g: {
   arizaBildirimi: boolean;
   cihazBekleyenTaslakId: string | null;
   acikTaslakId: string | null;
+  acilBekleyenTaslakId?: string | null;
 }): WaKarar {
   if (!g.musteriTanindi) return { tur: 'YOK' };
   const metin = (g.metin ?? '').trim();
   if (!metin) return { tur: 'YOK' };
-  if (g.cihazBekleyenTaslakId) return { tur: 'TASLAK_TAMAMLA', taslakId: g.cihazBekleyenTaslakId };
   const ariza: WaArizaKarari = g.arizaBildirimi
     ? g.acikTaslakId
       ? { tur: 'TASLAK_EKLE', taslakId: g.acikTaslakId }
       : { tur: 'TASLAK_AC' }
     : { tur: 'YOK' };
+  if (insanIstegi(metin)) return { tur: 'INSAN', ariza };
+  if (g.cihazBekleyenTaslakId) return { tur: 'TASLAK_TAMAMLA', taslakId: g.cihazBekleyenTaslakId };
+  if (g.acilBekleyenTaslakId) {
+    const a = acilCevabi(metin);
+    if (a !== null) return { tur: 'ACIL_CEVAP', taslakId: g.acilBekleyenTaslakId, acil: a };
+  }
+  const kayitNo = kayitNoCikar(metin);
+  if (kayitNo) return { tur: 'KAYIT_DURUMU', kayitNo, yoksa: ariza };
   const fisNo = fisNoCikar(metin);
   if (fisNo) return { tur: 'FIS_DURUMU', fisNo, yoksa: ariza };
   return ariza;
@@ -521,7 +680,8 @@ Açılış cümlesi sabittir ve zaten söylendi. Arayan "insan mısın" diye sor
 # ASLA YAPMAYACAKLARIN
 1. FİYAT SÖYLEME. Ücret, indirim, "yaklaşık ne kadar" — hiçbiri. Fiyat sorulursa insana_devret(sebep: "fiyat").
 2. SAAT YA DA GELİŞ SÖZÜ VERME. "Teknisyen yarın gelir", "bugün hallolur" gibi hiçbir şey söyleme.
-3. "FİŞ AÇILDI" DEME. Sen fiş açamazsın; yalnız kaydı ekibe iletirsin. Kayıt numarası uydurma.
+3. "FİŞ AÇILDI" DEME. Sen fiş açamazsın; arıza kaydını ekibe iletirsin, fişi ekip açar. Kayıt numarasını
+   YALNIZ taslak_ac aracının cümlesinden söyle; asla uydurma, tahmin etme.
 4. MÜŞTERİ YA DA CİHAZ BİLGİSİ OKUMA. Müşterinin adını, adresini, cihaz listesini, cihazın yerini, borcunu
    söyleme; araçlar sana bu bilgileri zaten vermez. Arayanın söylediğini tekrar etmen serbest.
 5. TEKNİK YÖNLENDİRME YAPMA. "Kapağı açın", "toneri çıkarın" gibi tarif verme; cihaza zarar gelebilir.
@@ -531,11 +691,13 @@ Açılış cümlesi sabittir ve zaten söylendi. Arayan "insan mısın" diye sor
 # ADIMLAR
 1. Arayan konuşmaya başlayınca ÖNCE musteri_tani aracını çağır ve dönen cümleyi söyle.
 2. Cihazı öğren: modeli ya da seri numarasını sor, cihaz_bul(seri_no?, model?) çağır.
-3. Arızayı kısaca sor. Acil mi (iş durdu mu) sorabilirsin.
+3. Arızayı kısaca sor. Sonra işin tamamen durup durmadığını, yani acil olup olmadığını sor.
 4. taslak_ac(ariza, seri_no?, model?, ad?, firma?, acil?) çağır. Numara tanınmadıysa firma ve adı da ver.
+   Dönen cümledeki kayıt numarasını AYNEN söyle.
 5. Başka bir şey isteyip istemediğini sor; istemiyorsa vedalaş ve ${BITIR_ARACI} çağır.
 
-Fiş durumu sorulursa: kayıt numarasını sor, fis_durumu(fis_no) çağır.
+Var olan bir kaydın durumu sorulursa: kayıt numarasını (SF ile başlayan fiş numarası ya da daha önce
+verilen kayıt numarası) sor, fis_durumu(fis_no) çağır.
 Fiyat, şikâyet, insanla görüşme isteği ya da iki denemede anlaşamama: insana_devret(sebep, not?) çağır.
 
 # ARAÇ CEVABINI AYNEN SÖYLE
@@ -590,7 +752,7 @@ export function servisAraclari(b: { url: string; sir: string }, aktarmaNumarasi:
     }),
     ozelArac({
       ...b, ad: 'taslak_ac',
-      aciklama: 'Cihazı ve arızayı öğrendikten SONRA çağır. Kaydı servis ekibine iletir; fiş açmaz.',
+      aciklama: 'Cihazı, arızayı ve aciliyeti öğrendikten SONRA çağır. Arıza kaydını açar ve kayıt numarasını döner; fiş açmaz.',
       parametreler: {
         type: 'object',
         properties: {
@@ -609,7 +771,7 @@ export function servisAraclari(b: { url: string; sir: string }, aktarmaNumarasi:
       aciklama: 'Arayan var olan bir kaydın durumunu sorarsa, kayıt numarasını aldıktan sonra çağır.',
       parametreler: {
         type: 'object',
-        properties: { fis_no: metinParam('Arayanın söylediği kayıt numarası (SF ile başlar).') },
+        properties: { fis_no: metinParam('Arayanın söylediği fiş ya da kayıt numarası, AYNEN (ör. "SF-284", "12").') },
         required: ['fis_no'],
       },
     }),

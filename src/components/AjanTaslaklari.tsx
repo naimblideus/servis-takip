@@ -14,7 +14,7 @@ import Link from 'next/link';
 import { FAULT_CATEGORIES } from '@/lib/fault-categories';
 import { useT, useBicim, useDil } from '@/lib/i18n/client';
 import { ajanMetni, doldurMetin, gerekceMetni, numaraGoster } from '@/lib/telefon-ajani-metin';
-import type { OneriVerisi, TaslakSayaci } from '@/lib/telefon-ajani';
+import { kayitNoGoster, type OneriVerisi, type TaslakSayaci } from '@/lib/telefon-ajani';
 
 interface Satir {
   id: string;
@@ -35,6 +35,15 @@ interface Satir {
   acil: boolean;
   fis: { id: string; ticketNumber: string } | null;
   redSebebi: string | null;
+  kayitNo: number | null;
+  konusmaVar: boolean;
+}
+
+interface Konusma {
+  kanal: string;
+  satirlar: { kim: 'MUSTERI' | 'ASISTAN' | 'GIDEN'; metin: string; zaman: string | null }[];
+  sureSn: number | null;
+  aktarildi: boolean;
 }
 
 interface Ayrinti {
@@ -71,6 +80,22 @@ export default function AjanTaslaklari({ gizliBosken = false, gecmisVar = false 
   const [mesgul, setMesgul] = useState(false);
   const [hata, setHata] = useState<string | null>(null);
   const [sonuc, setSonuc] = useState<{ metin: string; fisId?: string } | null>(null);
+  const [konusma, setKonusma] = useState<{ id: string; veri: Konusma | null } | null>(null);
+
+  const konusmaAc = async (id: string) => {
+    if (konusma?.id === id) {
+      setKonusma(null);
+      return;
+    }
+    setKonusma({ id, veri: null });
+    try {
+      const r = await fetch(`/api/telefon-ajani/taslaklar/${id}/konusma`);
+      const d = await r.json().catch(() => null);
+      setKonusma({ id, veri: r.ok && d ? (d as Konusma) : { kanal: '', satirlar: [], sureSn: null, aktarildi: false } });
+    } catch {
+      setKonusma({ id, veri: { kanal: '', satirlar: [], sureSn: null, aktarildi: false } });
+    }
+  };
 
   const yukle = useCallback(async () => {
     try {
@@ -212,6 +237,7 @@ export default function AjanTaslaklari({ gizliBosken = false, gecmisVar = false 
               <span style={cip(s.kanal === 'TELEFON' ? '#e0e7ff' : '#dcfce7', s.kanal === 'TELEFON' ? '#3730a3' : '#166534')}>
                 {m.kanal[s.kanal] ?? s.kanal}
               </span>
+              {s.kayitNo ? <span style={cip('#eef2ff', '#3730a3')}>{doldurMetin(m.kayit, { no: kayitNoGoster(s.kayitNo) ?? '' })}</span> : null}
               {s.acil && <span style={cip('#fee2e2', '#991b1b')}>{m.acil}</span>}
               {s.durum !== 'BEKLIYOR' && (
                 <span style={cip('#f3f4f6', '#374151')}>
@@ -248,6 +274,31 @@ export default function AjanTaslaklari({ gizliBosken = false, gecmisVar = false 
               </Link>
             )}
             {s.redSebebi && <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>{s.redSebebi}</div>}
+            {s.konusmaVar && (
+              <button type="button" onClick={() => konusmaAc(s.id)} aria-expanded={konusma?.id === s.id}
+                style={{ background: 'none', border: 'none', padding: 0, marginTop: 4, color: '#4338ca', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', display: 'block' }}>
+                {konusma?.id === s.id ? m.konusma.gizle : m.konusma.goster}
+              </button>
+            )}
+            {konusma?.id === s.id && (
+              <div style={{ marginTop: 6, background: '#f8fafc', borderRadius: 8, padding: '0.6rem 0.75rem', display: 'grid', gap: 4, maxHeight: 320, overflowY: 'auto' }}>
+                {!konusma.veri && <div style={{ color: '#9ca3af', fontSize: '0.84rem' }}>{m.yukleniyor}</div>}
+                {konusma.veri && konusma.veri.satirlar.length === 0 && <div style={{ color: '#6b7280', fontSize: '0.84rem' }}>{m.konusma.yok}</div>}
+                {konusma.veri?.satirlar.map((k, i) => (
+                  <div key={i} style={{ fontSize: '0.85rem', lineHeight: 1.45 }}>
+                    <strong style={{ color: k.kim === 'MUSTERI' ? '#166534' : '#3730a3' }}>
+                      {k.kim === 'MUSTERI' ? m.konusma.musteri : k.kim === 'ASISTAN' ? m.konusma.asistan : m.konusma.giden}:
+                    </strong>{' '}
+                    <span style={{ whiteSpace: 'pre-wrap' }}>{k.metin}</span>
+                    {k.zaman && <span style={{ color: '#9ca3af', fontSize: '0.74rem' }}>{` · ${b.tarihSaat(k.zaman)}`}</span>}
+                  </div>
+                ))}
+                {konusma.veri?.sureSn != null && (
+                  <div style={{ fontSize: '0.76rem', color: '#6b7280' }}>{doldurMetin(m.konusma.sure, { sn: konusma.veri.sureSn })}</div>
+                )}
+                {konusma.veri?.aktarildi && <div style={{ fontSize: '0.76rem', color: '#6b7280' }}>{m.konusma.aktarildi}</div>}
+              </div>
+            )}
 
             {s.durum === 'BEKLIYOR' && !acik && (
               <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>

@@ -100,6 +100,72 @@ export function cagriBaglami(govde: unknown): CagriBaglami | null {
   };
 }
 
+/** Görüşme metninin saklanacak en uzun hâli (12 dk tavanlı çağrı bunu aşmaz). */
+export const METIN_EN_COK = 30_000;
+
+export interface CagriOzeti {
+  callId: string;
+  agentId: string;
+  /** '' = numara yok/gizli. */
+  arayanSon10: string;
+  baslangic: Date | null;
+  bitis: Date | null;
+  sureSn: number | null;
+  bitisSebebi: string | null;
+  /** Retell `disconnection_reason === 'call_transfer'`: arama yetkiliye aktarıldı. */
+  aktarildi: boolean;
+  /** "Agent: …\nUser: …" biçiminde yazıya dökülmüş konuşma. */
+  metin: string;
+}
+
+const zamanAl = (v: unknown): Date | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{10,16}$/.test(v) ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? new Date(n) : null;
+};
+
+/**
+ * `call_ended` olayından saklanacak özet. Kimlik yine yalnız `call`'dan.
+ * Ses kaydı adresi (`recording_url`) bilerek ALINMAZ: ses, yazıdan daha
+ * hassas veri; Retell'de saklama süresi dolunca silinir.
+ */
+export function cagriOzeti(govde: unknown): CagriOzeti | null {
+  if (!govde || typeof govde !== 'object') return null;
+  const g = govde as Record<string, unknown>;
+  if (g.event !== 'call_ended') return null;
+  const c = g.call;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  const k = c as Record<string, unknown>;
+  const callId = metinAl(k.call_id);
+  const agentId = metinAl(k.agent_id);
+  if (!callId || !agentId) return null;
+  let metin = typeof k.transcript === 'string' ? k.transcript : '';
+  if (!metin && Array.isArray(k.transcript_object)) {
+    metin = k.transcript_object
+      .map((s) => {
+        const r = s && typeof s === 'object' ? (s as Record<string, unknown>) : {};
+        const kim = r.role === 'agent' ? 'Agent' : r.role === 'user' ? 'User' : null;
+        return kim && typeof r.content === 'string' ? `${kim}: ${r.content}` : null;
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  const baslangic = zamanAl(k.start_timestamp);
+  const bitis = zamanAl(k.end_timestamp);
+  const sureMs = typeof k.duration_ms === 'number' ? k.duration_ms : baslangic && bitis ? bitis.getTime() - baslangic.getTime() : NaN;
+  const sebep = metinAl(k.disconnection_reason, 60);
+  return {
+    callId,
+    agentId,
+    arayanSon10: son10(k.from_number),
+    baslangic,
+    bitis,
+    sureSn: Number.isFinite(sureMs) && sureMs >= 0 ? Math.round(sureMs / 1000) : null,
+    bitisSebebi: sebep,
+    aktarildi: sebep === 'call_transfer',
+    metin: metin.slice(0, METIN_EN_COK),
+  };
+}
+
 /** Araç adı ve argümanları. Argümanlar yalnız İÇERİK taşır, kimlik değil. */
 export function aracCagrisi(govde: unknown): { ad: string | null; args: Record<string, unknown> } {
   const g = (govde && typeof govde === 'object' ? govde : {}) as Record<string, unknown>;

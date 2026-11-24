@@ -89,7 +89,7 @@ export const tr = {
     '/sayac-eposta': 'Cihazdan Sayaç',
     '/sayac-tarayici': 'Ağ Tarayıcı',
     '/whatsapp': 'WhatsApp',
-    '/telefon-ajani': 'Telefon Ajanı',
+    '/telefon-ajani': 'Karşılayıcı',
     '/musteri-portali': 'Müşteri Paneli',
     '/musteri-bildirimleri': 'Müşteri Bildirimleri',
     '/takip': 'Eksik Sayaçlar',
@@ -5674,6 +5674,7 @@ export const tr = {
     BU_ISLEM_SU_AN_YAPILAMAZ: 'Bu işlem şu an yapılamaz',
     BU_MESAJDAN_ZATEN_FIS_ACILMIS: 'Bu mesajdan zaten fiş açılmış',
     TASLAK_ZATEN_ISLENDI: 'Bu taslak için zaten karar verilmiş; ikinci fiş açılmadı.',
+    MODUL_YOK: 'Karşılayıcı paketinizde yok. Açtırmak için Nextus ekibine yazın.',
     ATANAN_KISI_GECERSIZ: 'Seçilen kişiye iş atanamaz (pasif ya da daveti bekliyor).',
     HAT_BASKA_BAYIDE: 'Bu hat başka bir bayiye tanımlı.',
     BU_OKUMA_FATURALANDIGI_ICIN_DUZENLENEMEZ: 'Bu okuma faturalandığı için düzenlenemez.',
@@ -6580,6 +6581,7 @@ export const tr = {
       PORTAL: 'Müşteri Paneli',
       SHOP: 'Nextus Mağaza',
       SLA: 'Kurumsal Paket',
+      KARSILAYICI: 'Karşılayıcı (telefon + WhatsApp asistanı)',
     },
     // Modülü kapatan kişi neyi kaybettiğini bilmeden kapatmasın.
     aciklama: {
@@ -6592,6 +6594,7 @@ export const tr = {
       PORTAL: 'Müşteri kendi cihazını, sayacını ve faturasını görür; arıza bildirir.',
       SHOP: 'Bayinin kendi stoğundan beslenen satış vitrini (ayrı uygulama).',
       SLA: 'SLA uyumu (müdahale/çözüm süresi mesai saatine göre), periyodik bakım, teknisyen karnesi ve kurumsal gruplar. Büyük müşterinin yıl sonunda denetlediği ekranlar.',
+      KARSILAYICI: 'Müşteri arar ya da WhatsApp’tan yazar; asistan tanır, cihazı, arızayı ve aciliyeti sorar, kayıt numarası verir. Kaydı bayi onaylayıp fişe çevirir. Kapalıyken hiçbir şey değişmez. Ücretli ek modül; hat ve kurulum platform ekibinde.',
     },
   },
 

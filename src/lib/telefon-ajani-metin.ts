@@ -12,16 +12,49 @@ import type { HazirlikKodu, OneriVerisi } from './telefon-ajani';
 import type { KurulumKodu } from './ses-cekirdek/retell-govde';
 
 const tr = {
-  baslik: 'Telefon ajanı',
-  alt: 'Arıza hattınızı ve WhatsApp’ınızı karşılayan yapay zekâ. Müşteriyi numarasından tanır, cihazı ve arızayı sorar; size yalnız taslak bırakır. Fişi siz açarsınız.',
+  baslik: 'Karşılayıcı',
+  alt: 'Arıza hattınızı ve WhatsApp’ınızı karşılayan yapay zekâ asistanı. Müşteriyi numarasından tanır; cihazı, arızayı ve aciliyeti sorar, müşteriye kayıt numarası verir. Kaydı siz onaylayıp teknisyen atarsınız; fiş ancak o zaman açılır.',
 
   kart: {
-    baslik: 'Ajanın açtığı taslaklar',
-    bos: 'Bekleyen taslak yok.',
-    buAy: 'Bu ay ajan {acilan} taslak açtı · {onaylanan} tanesi onaylandı',
+    baslik: 'Asistanın açtığı arıza kayıtları',
+    bos: 'Bekleyen kayıt yok.',
+    buAy: 'Bu ay asistan {acilan} kayıt açtı · {onaylanan} tanesi onaylandı',
     bekleyenler: 'Bekleyenler',
     gecmis: 'Geçmiş',
-    sayfaya: 'Telefon ajanı →',
+    sayfaya: 'Karşılayıcı →',
+  },
+  kayit: 'Kayıt {no}',
+  konusma: {
+    goster: 'Konuşmayı gör',
+    gizle: 'Konuşmayı gizle',
+    yok: 'Bu görüşmenin metni henüz gelmedi.',
+    musteri: 'Müşteri',
+    asistan: 'Asistan',
+    giden: 'Giden',
+    sure: 'Süre: {sn} sn',
+    aktarildi: 'Arama yetkiliye aktarıldı.',
+  },
+  devir: {
+    baslik: 'İnsan istendi',
+    alt: 'Müşteri bir yetkiliyle görüşmek istedi ya da asistan takıldı. Telefonda arama size aktarılır; WhatsApp’ta buraya düşer.',
+    bos: 'Görülmemiş çağrı yok.',
+    gordum: 'Gördüm',
+    yeniler: 'Yeniler',
+    tumu: 'Tümü',
+    sebep: {
+      fiyat: 'Fiyat sordu',
+      sikayet: 'Şikâyet',
+      musteri_istedi: 'Yetkiliyle görüşmek istedi',
+      anlasilmadi: 'Asistan anlayamadı',
+      hata: 'Asistan takıldı',
+      diger: 'Diğer',
+    } as Record<string, string>,
+    sonuc: {
+      AKTARILDI: 'Arama size aktarıldı',
+      MESAI_DISI: 'Mesai dışıydı, aktarılmadı',
+      AKTARMA_YOK: 'Aktarma numarası yok, aktarılmadı',
+      BILDIRILDI: 'WhatsApp’tan yazdı',
+    } as Record<string, string>,
   },
   kanal: { TELEFON: 'Telefon', WHATSAPP: 'WhatsApp' } as Record<string, string>,
   durum: { BEKLIYOR: 'Bekliyor', ONAYLANDI: 'Onaylandı', REDDEDILDI: 'Reddedildi' } as Record<string, string>,
@@ -100,6 +133,7 @@ const tr = {
     hatYok: 'Hat henüz kurulmadı. Hattı Nextus ekibi kurar.',
     hatVar: 'Ajanın hattı: {no}',
     yalnizYonetici: 'Ajanı yalnız yönetici açıp kapatabilir.',
+    platformKapali: 'Asistan şu an platform genelinde geçici olarak kapalı. Hat açık: aramalar size aktarılıyor, WhatsApp mesajları gelen kutusuna düşüyor.',
   },
 
   hazirlik: {
@@ -149,27 +183,65 @@ const tr = {
     sayac: 'Taslak: {acilan} · onaylanan: {onaylanan}',
     hatBaskaBayide: 'Bu hat başka bir bayiye tanımlı.',
     gecersizNumara: 'Numara geçersiz.',
+    modul: 'Karşılayıcı modülü: {durum}',
+    modulAcik: 'pakette',
+    modulKapali: 'pakette değil (Abonelik sekmesindeki modül listesinden açılır)',
+    fiyat: 'Aylık ücret: {tutar}',
+    fiyatYok: 'belirlenmedi',
   },
 
   /** Fiş aşama geçmişine YAZILAN not — bayinin dilinde. */
-  asamaNotu: 'Telefon ajanının taslağından açıldı',
+  asamaNotu: 'Karşılayıcının arıza kaydından açıldı',
   /** Fişin notu: kanal ve arayan. */
-  fisNotu: 'Telefon ajanı · {kanal} · {numara}',
+  fisNotu: 'Karşılayıcı · {kanal} · {numara}',
 };
 
 export type AjanMetni = typeof tr;
 
 const en: AjanMetni = {
-  baslik: 'Phone agent',
-  alt: 'An AI that answers your fault line and WhatsApp. It recognises the customer by phone number, asks for the device and the fault, and leaves you only a draft. You open the ticket.',
+  baslik: 'Receptionist',
+  alt: 'An AI assistant that answers your fault line and WhatsApp. It recognises the customer by phone number, asks for the device, the fault and the urgency, and gives the customer a record number. You approve the record and assign a technician; only then is a ticket opened.',
 
   kart: {
-    baslik: 'Drafts opened by the agent',
-    bos: 'No drafts waiting.',
-    buAy: 'This month the agent opened {acilan} drafts · {onaylanan} approved',
+    baslik: 'Fault records opened by the assistant',
+    bos: 'No records waiting.',
+    buAy: 'This month the assistant opened {acilan} records · {onaylanan} approved',
     bekleyenler: 'Waiting',
     gecmis: 'History',
-    sayfaya: 'Phone agent →',
+    sayfaya: 'Receptionist →',
+  },
+  kayit: 'Record {no}',
+  konusma: {
+    goster: 'Show conversation',
+    gizle: 'Hide conversation',
+    yok: 'The transcript of this call has not arrived yet.',
+    musteri: 'Customer',
+    asistan: 'Assistant',
+    giden: 'Sent',
+    sure: 'Duration: {sn} s',
+    aktarildi: 'The call was put through to a person.',
+  },
+  devir: {
+    baslik: 'A person was asked for',
+    alt: 'The customer asked to speak to a person, or the assistant got stuck. On the phone the call is put through to you; on WhatsApp it lands here.',
+    bos: 'No unseen requests.',
+    gordum: 'Seen',
+    yeniler: 'New',
+    tumu: 'All',
+    sebep: {
+      fiyat: 'Asked about price',
+      sikayet: 'Complaint',
+      musteri_istedi: 'Asked for a person',
+      anlasilmadi: 'The assistant could not understand',
+      hata: 'The assistant got stuck',
+      diger: 'Other',
+    },
+    sonuc: {
+      AKTARILDI: 'Call put through to you',
+      MESAI_DISI: 'Outside working hours, not put through',
+      AKTARMA_YOK: 'No transfer number, not put through',
+      BILDIRILDI: 'Wrote on WhatsApp',
+    },
   },
   kanal: { TELEFON: 'Phone', WHATSAPP: 'WhatsApp' },
   durum: { BEKLIYOR: 'Waiting', ONAYLANDI: 'Approved', REDDEDILDI: 'Rejected' },
@@ -248,6 +320,7 @@ const en: AjanMetni = {
     hatYok: 'The line is not set up yet. The Nextus team sets it up.',
     hatVar: 'Agent line: {no}',
     yalnizYonetici: 'Only an admin can turn the agent on or off.',
+    platformKapali: 'The assistant is temporarily off across the platform. The line stays open: calls are put through to you and WhatsApp messages land in the inbox.',
   },
 
   hazirlik: {
@@ -297,10 +370,15 @@ const en: AjanMetni = {
     sayac: 'Drafts: {acilan} · approved: {onaylanan}',
     hatBaskaBayide: 'This line is assigned to another dealer.',
     gecersizNumara: 'Invalid number.',
+    modul: 'Receptionist module: {durum}',
+    modulAcik: 'in the plan',
+    modulKapali: 'not in the plan (turn it on in the module list on the Subscription tab)',
+    fiyat: 'Monthly price: {tutar}',
+    fiyatYok: 'not set',
   },
 
-  asamaNotu: 'Opened from the phone agent’s draft',
-  fisNotu: 'Phone agent · {kanal} · {numara}',
+  asamaNotu: 'Opened from the Receptionist’s fault record',
+  fisNotu: 'Receptionist · {kanal} · {numara}',
 };
 
 export function ajanMetni(dil: string | null | undefined): AjanMetni {

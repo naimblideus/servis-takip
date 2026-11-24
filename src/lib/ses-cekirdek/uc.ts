@@ -11,7 +11,7 @@
  *   hataCevabi  → aksaklıkta söylenecek cümle (alanın dilinde)
  *   gelenArama  → hat numarasından hangi ajanın konuşacağı
  */
-import { aracCagrisi, cagriBaglami, type AracCevabi } from './cagri';
+import { aracCagrisi, cagriBaglami, cagriOzeti, type AracCevabi, type CagriOzeti } from './cagri';
 import { aracSirriGecerli, retellImzasiGecerli } from './imza';
 import { SIR_BASLIGI } from './retell-govde';
 
@@ -29,6 +29,12 @@ export interface SesUyarlayici {
   aracCalistir(b: AracBaglami, ad: string | null, args: Record<string, unknown>): Promise<AracCevabi>;
   hataCevabi(): AracCevabi;
   gelenArama(arananNumara: unknown): Promise<{ call_inbound: Record<string, unknown> }>;
+  /**
+   * İsteğe bağlı: görüşme bitti (`call_ended`). Ürün konuşmanın metnini
+   * kendi verisi olarak saklamak isterse verir. Kiracıyı yine YALNIZ ajan
+   * kimliğinden bulmalı; tanımadığı ajanı yok saymalı.
+   */
+  cagriBitti?(o: CagriOzeti): Promise<void>;
 }
 
 export interface UcGirdisi {
@@ -80,16 +86,32 @@ export async function aracIstegi(g: UcGirdisi, u: SesUyarlayici): Promise<UcCeva
 }
 
 /**
- * Retell olayı. `call_inbound` → hangi ajan konuşacak; öteki olaylar yalnız
- * alındı (hiçbir şey saklanmaz). İmza zorunlu. Hata olursa boş cevap:
- * Retell numaranın varsayılanına (aktarma ajanı) döner, hat kapanmaz.
+ * Retell olayı. `call_inbound` → hangi ajan konuşacak; `call_ended` →
+ * uyarlayıcı isterse görüşme metnini saklar; öteki olaylar yalnız alındı.
+ * İmza zorunlu. Hata olursa boş cevap: Retell numaranın varsayılanına
+ * (aktarma ajanı) döner, hat kapanmaz.
  */
-export async function olayIstegi(g: Omit<UcGirdisi, 'sir'>, u: Pick<SesUyarlayici, 'gelenArama'>): Promise<UcCevabi> {
+export async function olayIstegi(
+  g: Omit<UcGirdisi, 'sir'>,
+  u: Pick<SesUyarlayici, 'gelenArama' | 'cagriBitti'>,
+): Promise<UcCevabi> {
   if (!retellImzasiGecerli(g.ham, g.baslik('x-retell-signature'), g.anahtar)) return { durum: 401, govde: { ok: false } };
   let govde: { event?: unknown; call_inbound?: { to_number?: unknown } } | null = null;
   try {
     govde = JSON.parse(g.ham);
   } catch {
+    return { durum: 204, govde: null };
+  }
+  if (govde?.event === 'call_ended') {
+    const o = u.cagriBitti ? cagriOzeti(govde) : null;
+    if (o && u.cagriBitti) {
+      try {
+        await u.cagriBitti(o);
+      } catch (e) {
+        // Saklanamadı: Retell'e hata dönmek aynı paketi tekrar göndertir; kayıp loga düşer.
+        console.error('[ses-cekirdek] cagri bitti:', (e as Error)?.message);
+      }
+    }
     return { durum: 204, govde: null };
   }
   if (govde?.event !== 'call_inbound') return { durum: 204, govde: null };

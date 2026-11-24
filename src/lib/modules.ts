@@ -3,7 +3,7 @@
 //   tickets, customers, devices, inventory, satis, etiket, accounting (Muhasebe/Cari).
 // Eklenti modüller plan'a göre varsayılan açılır; süper-admin bayi bazında override edebilir.
 
-export type ModuleKey = 'INVOICING' | 'ROUTE' | 'TRACKING' | 'REVENUE_RISK' | 'REPORTS' | 'MARKETPLACE' | 'PORTAL' | 'SHOP' | 'SLA';
+export type ModuleKey = 'INVOICING' | 'ROUTE' | 'TRACKING' | 'REVENUE_RISK' | 'REPORTS' | 'MARKETPLACE' | 'PORTAL' | 'SHOP' | 'SLA' | 'KARSILAYICI';
 
 // MODÜL ADI VE AÇIKLAMASI BURADA DEĞİL: sz.modul.ad[k] / sz.modul.aciklama[k].
 // Eskiden burada Türkçe sabitti ve İngilizce panelde "Raporlar — not in your
@@ -37,13 +37,30 @@ export const MODULES: Record<ModuleKey, { hrefs: string[] }> = {
   // menüde görünsün ki bayi bulabilsin; mağazası kurulu ama paketinde SHOP
   // olmayan bayi de kendi mağazasına buradan ulaşsın.
   SHOP:         { hrefs: [] },
+  // KARŞILAYICI — telefon + WhatsApp asistanı (ücretli EK modül, 2026-11-24).
+  // Müşteri arar ya da yazar; asistan tanır, cihazı/arızayı/aciliyeti sorar,
+  // kayıt numarası verir; kaydı bayi onaylayıp fişe çevirir. Ücretli EK modül:
+  // HİÇBİR ücretli paketin varsayılanında YOK; süper admin bayi bazında açar.
+  // Denemede görünür ("denemede her şey görünsün" kuralı): WhatsApp yolu
+  // kural tabanlı ve 24 saat penceresinde ücretsiz; telefon ise hat ve Retell
+  // kurulumu platform ekibinde olduğu için denemede kendiliğinden çalışmaz.
+  // Kapalıyken hiçbir şey değişmez (lib/telefon-ajani-veri karsilayiciCalisir).
+  KARSILAYICI:  { hrefs: ['/telefon-ajani'] },
 };
 
 export const ALL_MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];
 
+/**
+ * EK MODÜLLER — paketin parçası DEĞİL, üstüne ayrı ücretle satılır
+ * (fiyat: lib/plan-pricing EK_MODUL_FIYAT). Hiçbir ücretli paketin
+ * varsayılanına girmez, Kurumsal'a bile: girerse bedava verilmiş olur.
+ * Denemede ve demoda görünür. Süper admin bayi bazında açar.
+ */
+export const EK_MODULLER: readonly ModuleKey[] = ['KARSILAYICI'];
+
 // Plan → varsayılan açık modüller (bayiye özel `modules` boşsa bu geçerli)
 export const PLAN_MODULES: Record<string, ModuleKey[]> = {
-  trial:        ['INVOICING', 'ROUTE', 'TRACKING', 'REVENUE_RISK', 'REPORTS', 'MARKETPLACE', 'PORTAL', 'SHOP', 'SLA'], // denemede her şey görünsün
+  trial:        ['INVOICING', 'ROUTE', 'TRACKING', 'REVENUE_RISK', 'REPORTS', 'MARKETPLACE', 'PORTAL', 'SHOP', 'SLA', 'KARSILAYICI'], // denemede her şey görünsün
   // NOT: Bayi Pazarı BİLEREK her planda açık — pazar yeri ancak HERKES içindeyse likidite/ağ etkisi kazanır.
   //
   // ── MERDİVEN: YEM → HEDEF → ÇAPA ──────────────────────────────────────

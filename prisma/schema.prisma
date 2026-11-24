@@ -209,6 +209,8 @@ model Tenant {
   whatsappRetler      WhatsAppRet[]
   telefonAjani        TelefonAjani?
   ajanTaslaklari      AjanTaslagi[]
+  ajanDevirleri       AjanDevri[]
+  ajanGorusmeleri     AjanGorusmesi[]
   portalRequests      PortalRequest[]
   contracts           Contract[]
   contractDevices     ContractDevice[]
@@ -507,6 +509,9 @@ model TelefonAjani {
   degistirenId         String? // aç/kapa düğmesine son basan kullanıcı
   acildiAt             DateTime?
   kapandiAt            DateTime?
+  // KARŞILAYICI: müşteriye söylenen arıza kaydı numarası (AK-12) bayi başına
+  // sıralı. Satır kilidiyle artırılır (aynı anda iki kayıt aynı numarayı almaz).
+  sonKayitNo           Int       @default(0)
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
@@ -543,14 +548,68 @@ model AjanTaslagi {
   kararVerenId        String?
   kararAt             DateTime?
   redSebebi           String?
+  // KARŞILAYICI: müşteriye söylenen kayıt numarası (ekranda AK-12). Eski
+  // taslaklarda boş. Fiş numarası DEĞİLDİR; fişi bayi onaylayınca açar.
+  kayitNo             Int?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, kanal, kaynakKimlik])
+  @@unique([tenantId, kayitNo])
   @@index([tenantId, durum, createdAt])
   @@index([tenantId, kanal, arayanSon10, durum])
+}
+
+// KARŞILAYICI — müşteri insan istedi ya da asistan takıldı: bayiyi çağırma
+// KAYDI. Telefonda arama yetkiliye aktarılır; WhatsApp'ta bayiye işaret düşer.
+// Kayıt silinmez; bayi "Gördüm" deyince gorulduAt dolar (rozet düşer).
+model AjanDevri {
+  id           String    @id @default(cuid())
+  tenantId     String
+  kanal        String // TELEFON | WHATSAPP
+  kaynakKimlik String // Retell call_id ya da isteğin geldiği waMessageId
+  arayanSon10  String
+  customerId   String?
+  taslakId     String?
+  sebep        String // fiyat | sikayet | musteri_istedi | anlasilmadi | hata | diger
+  not          String?
+  sonuc        String // AKTARILDI | MESAI_DISI | AKTARMA_YOK | BILDIRILDI
+  gorulduAt    DateTime?
+  gorenId      String?
+  createdAt    DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, kanal, kaynakKimlik])
+  @@index([tenantId, gorulduAt, createdAt])
+}
+
+// KARŞILAYICI — telefon görüşmesinin metni (Retell call_ended olayından).
+// Ses kaydı TUTULMAZ (Retell'de 30 gün kalır, sonra silinir); yalnız yazıya
+// dökülmüş konuşma Servis'in verisi olarak kalır. WhatsApp konuşması zaten
+// WhatsAppMessage'ta.
+model AjanGorusmesi {
+  id          String    @id @default(cuid())
+  tenantId    String
+  callId      String
+  ajanTuru    String // ASIL | AKTARMA
+  arayanSon10 String
+  customerId  String?
+  baslangic   DateTime?
+  bitis       DateTime?
+  sureSn      Int?
+  bitisSebebi String? // Retell disconnection_reason, ör. user_hangup, call_transfer
+  aktarildi   Boolean   @default(false)
+  metin       String    @db.Text
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, callId])
+  @@index([tenantId, createdAt])
 }
 
 // ============================================

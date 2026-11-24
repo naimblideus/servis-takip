@@ -418,7 +418,7 @@ async function kur(bayi) {
       // (Kurumsal: SLA, periyodik bakım, teknisyen karnesi, kurumsal
       // gruplar) unutulmuştu ve bu dört ekran demoda kapalıydı.
       plan: 'enterprise', isActive: true, maxUsers: 25,
-      modules: ['INVOICING', 'ROUTE', 'TRACKING', 'REVENUE_RISK', 'REPORTS', 'MARKETPLACE', 'PORTAL', 'SHOP', 'SLA'],
+      modules: ['INVOICING', 'ROUTE', 'TRACKING', 'REVENUE_RISK', 'REPORTS', 'MARKETPLACE', 'PORTAL', 'SHOP', 'SLA', 'KARSILAYICI'],
       // Şifre/2FA değişikliği ve dışarıya mesaj demoda kapalı (lib/demo-koruma.ts).
       demo: true,
       // Ekip test hesabı: yazma kısıtı yok, panelde örnek veri şeridi.

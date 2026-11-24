@@ -39,6 +39,18 @@ export const PLAN_PRICING: Record<string, PlanPricing> = {
 
 export const VAT_RATE = 0.20;
 
+/**
+ * EK MODÜLLER — paketin üstüne ayrıca satılan modüllerin aylık ücreti.
+ *
+ * `aylik: null` = TUTAR HENÜZ BELİRLENMEDİ. Kurucu söyleyene kadar boş
+ * kalır; tahmin yazılmaz. Null iken hiçbir faturaya yansımaz ve süper admin
+ * ekranında "fiyat belirlenmedi" görünür. Tutar (₺, KDV hariç) girildiğinde
+ * abonelik hesabına bağlanması AYRI bir iş: monthlyAmount'a henüz bağlı değil.
+ */
+export const EK_MODUL_FIYAT: Record<'KARSILAYICI', { aylik: number | null }> = {
+  KARSILAYICI: { aylik: null },
+};
+
 export interface AmountBreakdown {
   base: number;
   includedDevices: number;

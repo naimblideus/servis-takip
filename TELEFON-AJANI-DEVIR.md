@@ -1,5 +1,9 @@
 # Telefon Ajanı — devir notu (17 Kasım 2026)
 
+> **24 Kasım 2026:** Bu iş "Karşılayıcı" ücretli ek modülüne dönüştü (kayıt numarası,
+> insan çağrısı kaydı, görüşme metni, modül kapısı, acil kapatma). Güncel durum ve
+> kullanıcının yapacakları: `KARSILAYICI.md`.
+
 Dal: `claude/telefon-ajani-98308c` · Push ve yayın YAPILMADI.
 
 > **Gerçek Retell hesabıyla DENENMEDİ — DOĞRULANMADI.** Kod, Retell'in yayımlanmış

@@ -33,7 +33,7 @@ export async function PATCH(req: NextRequest) {
       asistanAdi: g.asistanAdi,
       aktarmaTelefonu: g.aktarmaTelefonu,
     });
-    if (!r.ok) return ucHatasi(r.kod, 400);
+    if (!r.ok) return ucHatasi(r.kod, r.kod === 'MODUL_YOK' ? 403 : 400);
     return NextResponse.json({ ok: true, senkron: r.senkron, ...(await ajanAyarDurumu(tenantId)) });
   } catch (e) {
     return authErrorResponse(e);

@@ -367,5 +367,75 @@ const goc = oku('prisma/migrations/20261116100000_telefon_ajani/migration.sql');
 const alterler = [...goc.matchAll(/ALTER TABLE "(\w+)"/g)].map((x) => x[1]);
 t('★ göç yalnız ekler: mevcut tablolara dokunmaz, veri yazmaz', alterler.every((x) => x === 'TelefonAjani' || x === 'AjanTaslagi') && !/^\s*(DROP|UPDATE|DELETE|INSERT)\b/im.test(goc), alterler);
 
+// ── KARŞILAYICI (ücretli ek modül) ────────────────────────────────────
+console.log('\nKarşılayıcı — kayıt numarası, aciliyet, insan isteği');
+t('kayıt no gösterimi AK-12; geçersiz değer gösterilmez', A.kayitNoGoster(12) === 'AK-12' && A.kayitNoGoster(0) === null && A.kayitNoGoster(null) === null && A.kayitNoGoster(1.5) === null);
+t('kayıt no ayıklama: "AK-12", "ak 12", "AK12"', A.kayitNoCikar('AK-12 ne oldu') === '12' && A.kayitNoCikar('ak 12') === '12' && A.kayitNoCikar('AK12 durumu') === '12');
+t('★ kayıt no: model/kelime içindeki AK sayılmaz ("TAKALFA12", "MAK-12")', A.kayitNoCikar('TAKALFA12 bozuk') === null && A.kayitNoCikar('MAK-12') === null && A.kayitNoCikar('SF-12') === null);
+t('★ fiş no ayıklayıcı AK numarasını fiş sanmaz', A.fisNoCikar('AK-1042 ne oldu') === null);
+t('acil ifadesi: "acil", "iş durdu", "hiç çalışmıyor"', A.acilIfadesi('ACİL lütfen') && A.acilIfadesi('işimiz durdu') && A.acilIfadesi('hiç çalışmıyor') && A.acilIfadesi('İŞ DURDU!'));
+t('★ "acil değil" acil sayılmaz; belirsiz metin acil sayılmaz', !A.acilIfadesi('acil değil, haftaya bakabilirsiniz') && !A.acilIfadesi('kağıt sıkışıyor') && !A.acilIfadesi(''));
+t('acil cevabı: evet/hayır', A.acilCevabi('Evet') === true && A.acilCevabi('evet durdu') === true && A.acilCevabi('HAYIR') === false && A.acilCevabi('hayır çalışıyor') === false && A.acilCevabi('acil değil') === false);
+t('★ acil cevabı: cevap olmayan metin null (normal mesaj gibi işlenir)', A.acilCevabi('yarın gelebilir misiniz') === null && A.acilCevabi('') === null && A.acilCevabi('x'.repeat(60)) === null);
+t('insan isteği tanınır', ['yetkiliyle görüşmek istiyorum', 'bir insanla konuşabilir miyim', 'Müşteri temsilcisi lütfen', 'beni arayın', 'gerçek bir kişi var mı'].every((x) => A.insanIstegi(x)));
+t('★ sıradan arıza mesajı insan isteği sayılmaz', !A.insanIstegi('yazıcı kağıt sıkıştırıyor') && !A.insanIstegi('SF-12 ne oldu') && !A.insanIstegi(''));
+const wk = (x) => A.waKarari({ musteriTanindi: true, metin: 'yazıcı bozuk', arizaBildirimi: true, cihazBekleyenTaslakId: null, acikTaslakId: null, acilBekleyenTaslakId: null, ...x });
+t('★ insan isteği her şeyden önce (bekleyen soru olsa bile); arıza da taşınır',
+  esit(wk({ metin: 'yazıcı bozuk, yetkiliyle görüşmek istiyorum', cihazBekleyenTaslakId: 't1' }), { tur: 'INSAN', ariza: { tur: 'TASLAK_AC' } }));
+t('★ tanınmayan numara insan istese de YOK (cevap yok)', wk({ musteriTanindi: false, metin: 'yetkiliyle görüşmek istiyorum' }).tur === 'YOK');
+t('acil sorusunun cevabı', esit(wk({ metin: 'evet', acilBekleyenTaslakId: 't9' }), { tur: 'ACIL_CEVAP', taslakId: 't9', acil: true }));
+t('acil sorusu varken cevap olmayan mesaj normal akışa düşer', wk({ metin: 'yazıcı yine bozuldu', acilBekleyenTaslakId: 't9', acikTaslakId: 't9' }).tur === 'TASLAK_EKLE');
+t('kayıt numarasıyla durum; bulunamazsa arızaya düşer', esit(wk({ metin: 'AK-7 hâlâ bozuk' }), { tur: 'KAYIT_DURUMU', kayitNo: '7', yoksa: { tur: 'TASLAK_AC' } }));
+t('seste kayıt alındı cümlesi numarayı söyler; numara yoksa eski cümle', A.sesTaslakAlindi(12).includes('kayıt numaranız 12') && A.sesTaslakAlindi(null) === A.CUMLE.TASLAK_ALINDI);
+t('WhatsApp kayıt cümlesi AK-12 yazar', A.waTaslakAlindi(12).includes('AK-12'));
+t('★ kayıt durumu: bekleyen "onay bekliyor"; reddedilen nötre düşer (null)',
+  /onay bekliyor/.test(A.kayitDurumCumlesi('WA', { kayitNo: 3, durum: 'BEKLIYOR', fis: null })) && A.kayitDurumCumlesi('SES', { kayitNo: 3, durum: 'REDDEDILDI', fis: null }) === null);
+t('kayıt fişe dönüştüyse fiş numarası ve durumu', /SF-9 numaralı servis fişine dönüştü/.test(A.kayitDurumCumlesi('SES', { kayitNo: 3, durum: 'ONAYLANDI', fis: { ticketNumber: 'SF-9', status: 'IN_SERVICE' } })));
+t('devir sebebi: bilinmeyen → diger; "hata" kayda geçer ama modele sunulmaz', A.devirSebebi('xyz') === 'diger' && A.devirSebebi('hata') === 'hata' && !A.DEVIR_SEBEPLERI.includes('hata'));
+t('★ platform acil kapatması yalnız açık değerle', A.platformKapali({ KARSILAYICI_KAPALI: '1' }) && A.platformKapali({ KARSILAYICI_KAPALI: 'true' }) && !A.platformKapali({}) && !A.platformKapali({ KARSILAYICI_KAPALI: '' }) && !A.platformKapali({ KARSILAYICI_KAPALI: '0' }));
+const komut2 = A.ajanPromptu({ bayiAdi: 'Deneme', asistanAdi: 'Deniz' });
+t('★ komut metni aciliyeti sordurur ve kayıt numarasını YALNIZ araçtan söyletir', /acil olup olmadığını sor/.test(komut2) && /YALNIZ taslak_ac aracının cümlesinden/.test(komut2));
+
+console.log('\nKarşılayıcı — görüşme bitti (call_ended)');
+const ended = {
+  event: 'call_ended',
+  call: {
+    call_id: 'c9', agent_id: 'ag_1', from_number: '+90 532 123 45 67', start_timestamp: 1_700_000_000_000, end_timestamp: 1_700_000_065_000,
+    disconnection_reason: 'call_transfer', transcript: 'Agent: Merhaba\nUser: Yazıcı bozuk', recording_url: 'https://ornek.test/ses.wav',
+  },
+};
+const oz = K.cagriOzeti(ended);
+t('özet: çağrı, ajan, arayan, süre, aktarma', oz?.callId === 'c9' && oz?.agentId === 'ag_1' && oz?.arayanSon10 === '5321234567' && oz?.sureSn === 65 && oz?.aktarildi === true, oz);
+t('★ ses kaydı adresi özete ALINMAZ', !JSON.stringify(oz).includes('ses.wav'));
+t('transcript yoksa transcript_object\'ten kurulur', K.cagriOzeti({ event: 'call_ended', call: { call_id: 'c', agent_id: 'a', transcript_object: [{ role: 'agent', content: 'Selam' }, { role: 'user', content: 'Merhaba' }] } })?.metin === 'Agent: Selam\nUser: Merhaba');
+t('★ ajan ya da çağrı kimliği yoksa / başka olay → yok', K.cagriOzeti({ event: 'call_ended', call: { call_id: 'c' } }) === null && K.cagriOzeti({ event: 'call_started', call: { call_id: 'c', agent_id: 'a' } }) === null && K.cagriOzeti(null) === null);
+t('metin üst sınırla kesilir', K.cagriOzeti({ event: 'call_ended', call: { call_id: 'c', agent_id: 'a', transcript: 'x'.repeat(K.METIN_EN_COK + 50) } })?.metin.length === K.METIN_EN_COK);
+{
+  const anahtar3 = 'retell-anahtar-3';
+  const imzali = (govde) => {
+    const ham = JSON.stringify(govde);
+    const b = { 'x-retell-signature': I.retellImzasi(ham, anahtar3) };
+    return { ham, baslik: (ad) => b[ad] ?? null, anahtar: anahtar3 };
+  };
+  const gelen = [];
+  const u3 = { gelenArama: async () => ({ call_inbound: {} }), cagriBitti: async (o) => { gelen.push(o); } };
+  const r9 = await U.olayIstegi(imzali(ended), u3);
+  t('★ call_ended imzalıysa uyarlayıcıya özet gider, 204 döner', r9.durum === 204 && gelen.length === 1 && gelen[0].callId === 'c9');
+  const imzasiz = { ...imzali(ended), baslik: () => null };
+  t('★ imzasız call_ended → 401, hiçbir şey saklanmaz', (await U.olayIstegi(imzasiz, u3)).durum === 401 && gelen.length === 1);
+  const patlak3 = { gelenArama: u3.gelenArama, cagriBitti: async () => { throw new Error('vt'); } };
+  t('saklama patlarsa da 204 (Retell tekrar tekrar göndermesin)', (await U.olayIstegi(imzali(ended), patlak3)).durum === 204);
+  t('uyarlayıcı saklamak istemiyorsa yalnız alındı', (await U.olayIstegi(imzali(ended), { gelenArama: u3.gelenArama })).durum === 204);
+}
+const modul = oku('src/lib/modules.ts');
+const planBlogu = modul.slice(modul.indexOf('export const PLAN_MODULES'));
+const ucretliPaketler = planBlogu.slice(planBlogu.indexOf('starter:'), planBlogu.indexOf('\n};'));
+t('★ KARŞILAYICI hiçbir ÜCRETLİ paketin varsayılanında yok (yalnız denemede görünür)',
+  /KARSILAYICI:\s+\{ hrefs: \['\/telefon-ajani'\] \}/.test(modul) && !ucretliPaketler.includes("'KARSILAYICI'") && /trial:[^\n]*'KARSILAYICI'/.test(planBlogu));
+const fiyat = oku('src/lib/plan-pricing.ts');
+t('★ ek modül fiyatı UYDURULMADI: tutar boş (null)', /KARSILAYICI: \{ aylik: null \}/.test(fiyat));
+const goc2 = oku('prisma/migrations/20261124100000_karsilayici/migration.sql');
+t('★ karşılayıcı göçü yalnız ekler, veri yazmaz', !/^\s*(DROP|UPDATE|DELETE|INSERT)\b/im.test(goc2) && !/DROP COLUMN|ALTER COLUMN/i.test(goc2));
+
 console.log(`\n${gecti} geçti, ${kaldi} kaldı`);
 process.exit(kaldi ? 1 : 0);

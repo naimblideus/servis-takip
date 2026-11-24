@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireTenantUser, authErrorResponse } from '@/lib/api-auth';
 import { magazaSiparisSayisi } from '@/lib/magaza-baglanti';
-import { bekleyenTaslakSayisi } from '@/lib/telefon-ajani-veri';
+import { karsilayiciRozeti } from '@/lib/telefon-ajani-veri';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,7 +45,8 @@ export async function GET() {
       magazaSiparisSayisi(tenantId),
       // TELEFON AJANI — bayinin kararını bekleyen taslak. Tablo yoksa (göç
       // henüz koşmadıysa) 0: bu sayı yüzünden öteki rozetler kaybolmasın.
-      bekleyenTaslakSayisi(tenantId).catch(() => 0),
+      // KARŞILAYICI: bekleyen kayıtlar + görülmemiş insan çağrıları.
+      karsilayiciRozeti(tenantId).catch(() => 0),
     ]);
 
     return NextResponse.json({

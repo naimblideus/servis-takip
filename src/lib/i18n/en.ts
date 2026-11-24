@@ -84,7 +84,7 @@ export const en: Sozluk = {
     '/sayac-eposta': 'Meters from Devices',
     '/sayac-tarayici': 'Network scanner',
     '/whatsapp': 'WhatsApp',
-    '/telefon-ajani': 'Phone Agent',
+    '/telefon-ajani': 'Receptionist',
     '/musteri-portali': 'Customer Portal',
     '/musteri-bildirimleri': 'Customer Requests',
     '/takip': 'Missing readings',
@@ -5467,6 +5467,7 @@ export const en: Sozluk = {
     BU_ISLEM_SU_AN_YAPILAMAZ: 'This operation cannot be done right now',
     BU_MESAJDAN_ZATEN_FIS_ACILMIS: 'A ticket has already been opened from this message',
     TASLAK_ZATEN_ISLENDI: 'A decision has already been made on this draft; no second ticket was opened.',
+    MODUL_YOK: 'The Receptionist is not in your plan. Write to the Nextus team to have it turned on.',
     ATANAN_KISI_GECERSIZ: 'Work cannot be assigned to the chosen person (inactive or invitation pending).',
     HAT_BASKA_BAYIDE: 'This line is assigned to another dealer.',
     BU_OKUMA_FATURALANDIGI_ICIN_DUZENLENEMEZ: 'This reading cannot be edited because it has been invoiced.',
@@ -6356,6 +6357,7 @@ export const en: Sozluk = {
       PORTAL: 'Customer portal',
       SHOP: 'Nextus Shop',
       SLA: 'Enterprise pack',
+      KARSILAYICI: 'Receptionist (phone + WhatsApp assistant)',
     },
     aciklama: {
       INVOICING: 'Monthly automatic invoicing and payment tracking. With this off, no rent or meter invoice is produced.',
@@ -6367,6 +6369,7 @@ export const en: Sozluk = {
       PORTAL: 'The customer sees their own devices, meters and invoices, and reports faults.',
       SHOP: 'A sales storefront fed from the dealer\u2019s own stock (a separate app).',
       SLA: 'SLA compliance (response and resolution times in working hours), preventive maintenance, the technician scorecard and corporate groups. The screens a large customer audits at year end.',
+      KARSILAYICI: 'A customer calls or writes on WhatsApp; the assistant recognises them, asks for the device, the fault and the urgency, and gives a record number. The dealer approves the record and turns it into a ticket. Nothing changes while it is off. Paid add-on; the line and setup are handled by the platform team.',
     },
   },
 

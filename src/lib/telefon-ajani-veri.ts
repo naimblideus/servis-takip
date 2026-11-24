@@ -34,21 +34,51 @@ import {
 } from '@/lib/ses-cekirdek/retell-govde';
 import { ajanGuncelle, ajanOlustur, hattiBagla, hattiCoz, type LlmIcerigi } from '@/lib/ses-cekirdek/retell-istemci';
 import type { SesUyarlayici } from '@/lib/ses-cekirdek/uc';
+import type { CagriOzeti } from '@/lib/ses-cekirdek/cagri';
+import { hasModule } from '@/lib/modules';
 // Servis'e özgü kurallar (fiş, cihaz, WhatsApp, teknisyen, komut metni).
 import {
-  CUMLE, FIS_SORGU_SINIRI, WA_PENCERE_MS,
-  aktarmaAcilisi, aktarmaAraclari, aktarmaPromptu, acilisCumlesi, ajanPromptu,
+  CUMLE, FIS_SORGU_SINIRI, KARSILAYICI_MODUL, WA_PENCERE_MS,
+  acilIfadesi, aktarmaAcilisi, aktarmaAraclari, aktarmaPromptu, acilisCumlesi, ajanPromptu,
   ayBasi, cihazBulCevabi, cihazEsle, cihazEsleMetin,
-  devirCevabi, fisNoCikar, hataCevabi, hazirlikListesi,
-  mesaideMi, notrCevap, sade, sayacTopla, servisAraclari, sesDurumCumlesi,
-  taslakBirlestir, teknisyenSec, waDurumCumlesi, waKarari,
-  type CihazAday, type CihazNeden,
+  devirCevabi, devirSebebi, fisNoCikar, hataCevabi, hazirlikListesi, kayitDurumCumlesi, kayitNoCikar, kayitNoGoster,
+  mesaideMi, notrCevap, platformKapali, sade, sayacTopla, servisAraclari, sesDurumCumlesi, sesTaslakAlindi, sesTaslakIslenmis,
+  taslakBirlestir, teknisyenSec, waDurumCumlesi, waFisAcildi, waKarari, waTaslakAlindi,
+  type CihazAday, type CihazNeden, type DevirSebebi, type DevirSonucu,
   type OneriVerisi, type TaslakAlanlari, type TaslakSayaci, type TeknisyenOnerisi, type WaArizaKarari,
 } from '@/lib/telefon-ajani';
 import { ajanMetni, doldurMetin, numaraGoster } from '@/lib/telefon-ajani-metin';
 
 const GUN_MS = 86_400_000;
-const BAYI_SECIM = { isActive: true, isSuspended: true, deletedAt: true } as const;
+/** Bayi etkin mi + modülü var mı: ikisi de aynı satırdan okunur. */
+const BAYI_SECIM = {
+  isActive: true, isSuspended: true, deletedAt: true, plan: true, modules: true, marketEnabled: true,
+} as const;
+
+type BayiDurumu = {
+  isActive: boolean;
+  isSuspended: boolean;
+  deletedAt: Date | null;
+  plan: string;
+  modules: string[];
+  marketEnabled: boolean;
+};
+
+/** Bayide KARŞILAYICI modülü var mı (ücretli ek modül; süper admin açar). */
+function modulVar(t: BayiDurumu | null | undefined): boolean {
+  return Boolean(t && hasModule(t, KARSILAYICI_MODUL));
+}
+
+/**
+ * KARŞILAYICI ÇALIŞIR MI — üç kapının hepsi:
+ *   1. platform geneli acil kapatma yok (KARSILAYICI_KAPALI),
+ *   2. bayide modül var (ücretli),
+ *   3. bayinin kendi düğmesi açık VE bayi etkin.
+ * Biri tutmazsa bot susar, hat açık kalır; WhatsApp eski düzende çalışır.
+ */
+function karsilayiciCalisir(a: { acik: boolean; tenant: BayiDurumu } | null | undefined): boolean {
+  return Boolean(a?.acik && bayiEtkin(a.tenant) && modulVar(a.tenant) && !platformKapali(process.env));
+}
 
 export type AjanHataKodu =
   | 'BULUNAMADI'
@@ -56,7 +86,8 @@ export type AjanHataKodu =
   | 'CIHAZ_SECILMEDI'
   | 'CIHAZ_BULUNAMADI'
   | 'ATANAN_KISI_GECERSIZ'
-  | 'BU_MESAJDAN_ZATEN_FIS_ACILMIS';
+  | 'BU_MESAJDAN_ZATEN_FIS_ACILMIS'
+  | 'MODUL_YOK';
 
 export class AjanHatasi extends Error {
   constructor(public kod: AjanHataKodu, public durum: number) {
@@ -68,18 +99,107 @@ const metin = (v: unknown, n: number): string | null =>
   typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null;
 
 const benzersizHatasi = (e: unknown) => (e as { code?: string } | null)?.code === 'P2002';
+/** P2002 hangi kuraldan: kayıt numarası çakışması mı (tekrar denenir), çağrı tekrarı mı. */
+const kayitNoCakismasi = (e: unknown) =>
+  benzersizHatasi(e) && JSON.stringify((e as { meta?: { target?: unknown } }).meta?.target ?? '').includes('kayitNo');
 
 // ─────────────────────────────────────────────────────────────────────────
 // ORTAK
 // ─────────────────────────────────────────────────────────────────────────
 
-/** Ajan bu bayide çalışıyor mu: açık VE bayi etkin (kapalı/askıda/silinmiş değil). */
+/**
+ * Ajan bu bayide çalışıyor mu: platform kapatmadı, modül var, bayinin
+ * düğmesi açık, bayi etkin (kapalı/askıda/silinmiş değil).
+ */
 export async function ajanAcikMi(tenantId: string): Promise<boolean> {
   const a = await prisma.telefonAjani.findUnique({
     where: { tenantId },
     select: { acik: true, tenant: { select: BAYI_SECIM } },
   });
-  return Boolean(a?.acik && bayiEtkin(a.tenant));
+  return karsilayiciCalisir(a);
+}
+
+/**
+ * Müşteriye söylenecek kayıt numarası: bayi başına sıradaki. Satır
+ * kilitli artırılır (UPDATE … SET n = n + 1): aynı anda gelen iki kayıt
+ * aynı numarayı almaz. Numara ayrılamazsa null — kayıt yine açılır,
+ * müşteriye numarasız cümle söylenir.
+ */
+async function kayitNoAyir(tenantId: string): Promise<number | null> {
+  try {
+    const r = await prisma.telefonAjani.update({
+      where: { tenantId },
+      data: { sonKayitNo: { increment: 1 } },
+      select: { sonKayitNo: true },
+    });
+    return r.sonKayitNo;
+  } catch (e) {
+    console.error('[karsilayici] kayıt numarası ayrılamadı:', (e as Error)?.message);
+    return null;
+  }
+}
+
+/**
+ * Taslağı kayıt numarasıyla yaz. Numara çakışırsa (satır silinip yeniden
+ * kurulmuş olabilir) yeni numarayla tekrar dener; ÖTEKİ benzersizlik
+ * hataları (aynı çağrı / aynı mesaj tekrarı) çağırana fırlatılır.
+ */
+async function numaraliTaslakYaz(
+  veri: Omit<Prisma.AjanTaslagiUncheckedCreateInput, 'kayitNo'>,
+): Promise<{ id: string; kayitNo: number | null }> {
+  for (let deneme = 0; deneme < 3; deneme++) {
+    const kayitNo = await kayitNoAyir(veri.tenantId);
+    try {
+      return await prisma.ajanTaslagi.create({ data: { ...veri, kayitNo }, select: { id: true, kayitNo: true } });
+    } catch (e) {
+      if (!kayitNoCakismasi(e)) throw e;
+    }
+  }
+  return prisma.ajanTaslagi.create({ data: { ...veri, kayitNo: null }, select: { id: true, kayitNo: true } });
+}
+
+/**
+ * İNSAN ÇAĞRISI KAYDI — müşteri insan istedi ya da asistan takıldı.
+ * Aynı çağrıda / aynı mesajda ikinci kez gelirse tek satır güncellenir.
+ * Kayıt düşerse görüşme bozulmaz (yalnız loga yazılır).
+ */
+async function devirKaydet(g: {
+  tenantId: string;
+  kanal: 'TELEFON' | 'WHATSAPP';
+  kaynakKimlik: string;
+  arayanSon10: string;
+  sebep: DevirSebebi;
+  not?: string | null;
+  sonuc: DevirSonucu;
+  taslakId?: string | null;
+}): Promise<void> {
+  try {
+    const musteriler = g.arayanSon10 ? await numaraninMusterileri(g.tenantId, g.arayanSon10) : [];
+    const taslakId =
+      g.taslakId ??
+      (
+        await prisma.ajanTaslagi.findUnique({
+          where: { tenantId_kanal_kaynakKimlik: { tenantId: g.tenantId, kanal: g.kanal, kaynakKimlik: g.kaynakKimlik } },
+          select: { id: true },
+        })
+      )?.id ??
+      null;
+    const veri = {
+      arayanSon10: g.arayanSon10,
+      customerId: musteriler.length === 1 ? musteriler[0].id : null,
+      taslakId,
+      sebep: g.sebep,
+      not: g.not ?? null,
+      sonuc: g.sonuc,
+    };
+    await prisma.ajanDevri.upsert({
+      where: { tenantId_kanal_kaynakKimlik: { tenantId: g.tenantId, kanal: g.kanal, kaynakKimlik: g.kaynakKimlik } },
+      create: { tenantId: g.tenantId, kanal: g.kanal, kaynakKimlik: g.kaynakKimlik, ...veri },
+      update: { ...veri, gorulduAt: null, gorenId: null },
+    });
+  } catch (e) {
+    console.error('[karsilayici] insan çağrısı kaydedilemedi:', (e as Error)?.message);
+  }
 }
 
 /**
@@ -145,28 +265,52 @@ export async function aracKiracisi(agentId: string | null): Promise<{ tenantId: 
     where: { retellAgentId: agentId },
     select: { tenantId: true, acik: true, tenant: { select: BAYI_SECIM } },
   });
-  const k = kiraciKarari(agentId, a ? { tenantId: a.tenantId, acik: a.acik, kiraciEtkin: bayiEtkin(a.tenant) } : null);
+  // Modül yoksa ya da platform kapattıysa "kapalı" sayılır: her araç aktarır.
+  const acik = Boolean(a?.acik && modulVar(a.tenant) && !platformKapali(process.env));
+  const k = kiraciKarari(agentId, a ? { tenantId: a.tenantId, acik, kiraciEtkin: bayiEtkin(a.tenant) } : null);
   return k.tur === 'RED' ? null : { tenantId: k.tenantId, acik: k.tur === 'ACIK' };
 }
 
 export async function aracCalistir(b: AracBaglami, ad: string | null, args: Record<string, unknown>): Promise<AracCevabi> {
   // Ajan kapalıysa (ya da bayi kapalı/askıda) hangi araç çağrılırsa çağrılsın aktar.
-  // Asıl koruma gelen arama yönlendirmesi; bu ikinci kat.
+  // Asıl koruma gelen arama yönlendirmesi; bu ikinci kat. Kapalıyken HİÇBİR şey yazılmaz.
   if (!b.acik) return devirCevabi();
-  switch (ad) {
-    case 'musteri_tani':
-      return musteriTani(b);
-    case 'cihaz_bul':
-      return cihazBul(b, args);
-    case 'taslak_ac':
-      return taslakAc(b, args);
-    case 'fis_durumu':
-      return fisDurumu(b, args);
-    case 'insana_devret':
-      return insanaDevret(b);
-    default:
-      return hataCevabi();
+  try {
+    switch (ad) {
+      case 'musteri_tani':
+        return await musteriTani(b);
+      case 'cihaz_bul':
+        return await cihazBul(b, args);
+      case 'taslak_ac':
+        return await taslakAc(b, args);
+      case 'fis_durumu':
+        return await fisDurumu(b, args);
+      case 'insana_devret':
+        return await insanaDevret(b, args);
+      default:
+        await takildi(b, `bilinmeyen araç: ${String(ad ?? '').slice(0, 40)}`);
+        return hataCevabi();
+    }
+  } catch (e) {
+    // ASİSTAN TAKILDI: arayan yetkiliye aktarılır ve bu çağrı kayda geçer.
+    console.error('[karsilayici] araç hatası:', (e as Error)?.message);
+    await takildi(b, ad ? `${ad} aracı hata verdi` : null);
+    return hataCevabi();
   }
+}
+
+/** Asistan takıldı: hata cümlesi aktarma ister; bayi neden aradığını görsün diye kayda geçer. */
+async function takildi(b: AracBaglami, not: string | null): Promise<void> {
+  if (!b.callId) return;
+  await devirKaydet({
+    tenantId: b.tenantId,
+    kanal: 'TELEFON',
+    kaynakKimlik: b.callId,
+    arayanSon10: b.arayanSon10,
+    sebep: 'hata',
+    not,
+    sonuc: 'AKTARILDI',
+  });
 }
 
 /** Yalnız "tanındı mı" — ad, cihaz, borç gibi hiçbir bilgi dönmez (numara taklit edilebilir). */
@@ -231,10 +375,13 @@ async function taslakAc(b: AracBaglami, args: Record<string, unknown>): Promise<
     }
   }
   const customerId = musteriler.length === 1 ? musteriler[0].id : null;
+  const anahtar = { tenantId_kanal_kaynakKimlik: { tenantId: b.tenantId, kanal: 'TELEFON', kaynakKimlik: b.callId } };
 
-  try {
-    await prisma.ajanTaslagi.create({
-      data: {
+  // Aynı çağrıda ikinci kez: numara yakılmasın, var olana eklenir (aşağıda).
+  let eski = await prisma.ajanTaslagi.findUnique({ where: anahtar });
+  if (!eski) {
+    try {
+      const yeniTaslak = await numaraliTaslakYaz({
         tenantId: b.tenantId,
         kanal: 'TELEFON',
         kaynakKimlik: b.callId,
@@ -249,17 +396,14 @@ async function taslakAc(b: AracBaglami, args: Record<string, unknown>): Promise<
         arayanAdi: yeni.arayanAdi,
         firmaAdi: yeni.firmaAdi,
         acil: Boolean(yeni.acil),
-      },
-    });
-    return { ok: true, soyle: CUMLE.TASLAK_ALINDI };
-  } catch (e) {
-    if (!benzersizHatasi(e)) throw e;
+      });
+      return { ok: true, soyle: sesTaslakAlindi(yeniTaslak.kayitNo) };
+    } catch (e) {
+      if (!benzersizHatasi(e)) throw e;
+    }
+    eski = await prisma.ajanTaslagi.findUnique({ where: anahtar });
   }
-
-  const eski = await prisma.ajanTaslagi.findUnique({
-    where: { tenantId_kanal_kaynakKimlik: { tenantId: b.tenantId, kanal: 'TELEFON', kaynakKimlik: b.callId } },
-  });
-  if (!eski || eski.durum !== 'BEKLIYOR') return { ok: true, soyle: CUMLE.TASLAK_ISLENMIS };
+  if (!eski || eski.durum !== 'BEKLIYOR') return { ok: true, soyle: sesTaslakIslenmis(eski?.kayitNo ?? null) };
   const bir = taslakBirlestir(eski, yeni);
   await prisma.ajanTaslagi.updateMany({
     where: { id: eski.id, tenantId: b.tenantId, durum: 'BEKLIYOR' },
@@ -276,7 +420,39 @@ async function taslakAc(b: AracBaglami, args: Record<string, unknown>): Promise<
       cihazNeden: deviceId ? cihazNeden : eski.cihazNeden,
     },
   });
-  return { ok: true, soyle: CUMLE.TASLAK_ALINDI };
+  return { ok: true, soyle: sesTaslakAlindi(eski.kayitNo) };
+}
+
+/**
+ * Kayıt numarasıyla (AK-12) sorulan durum — kayıt bu bayinin VE bu
+ * müşterinin (müşteri kimliği ya da kaydı açan numara). Bulunamadı /
+ * başkasının / reddedildi: çağıran nötr cevaba düşer (null).
+ */
+async function kayitDurumu(
+  tenantId: string,
+  kanal: 'SES' | 'WA',
+  no: string,
+  musteriIdleri: string[],
+  s10: string,
+): Promise<string | null> {
+  const n = Number(no);
+  if (!Number.isInteger(n) || n <= 0 || !s10) return null;
+  const k = await prisma.ajanTaslagi.findFirst({
+    where: {
+      tenantId,
+      kayitNo: n,
+      OR: [{ arayanSon10: s10 }, ...(musteriIdleri.length ? [{ customerId: { in: musteriIdleri } }] : [])],
+    },
+    select: { kayitNo: true, durum: true, ticketId: true },
+  });
+  if (!k?.kayitNo) return null;
+  const fis = k.ticketId
+    ? await prisma.serviceTicket.findFirst({
+        where: { id: k.ticketId, tenantId, deletedAt: null },
+        select: { ticketNumber: true, status: true },
+      })
+    : null;
+  return kayitDurumCumlesi(kanal, { kayitNo: k.kayitNo, durum: k.durum, fis });
 }
 
 /**
@@ -287,25 +463,40 @@ async function taslakAc(b: AracBaglami, args: Record<string, unknown>): Promise<
  */
 async function fisDurumu(b: AracBaglami, args: Record<string, unknown>): Promise<AracCevabi> {
   if (!fisSorgusuSerbest(b.callId)) return notrCevap();
-  const no = fisNoCikar(metin(args.fis_no, 40), { niyetsiz: true });
+  const ham = metin(args.fis_no, 40);
+  // "AK-12" → yalnız arıza kaydı; "SF-284" ya da çıplak sayı → önce fiş, sonra kayıt.
+  const ak = kayitNoCikar(ham);
+  // Seste numara ayrıca soruldu: yalın kısa sayı da geçerli ("3"; kayıt numaraları küçük başlar).
+  const yalin = ham && /^\s*\d{1,7}\s*$/.test(ham) ? String(Number(ham.trim())) : null;
+  const no = ak ?? fisNoCikar(ham, { niyetsiz: true }) ?? yalin;
   if (!no || !b.arayanSon10) return notrCevap();
   const m = await numaraninMusterileri(b.tenantId, b.arayanSon10);
   if (!m.length) return notrCevap();
-  const fis = await prisma.serviceTicket.findFirst({
-    where: {
-      tenantId: b.tenantId,
-      deletedAt: null,
-      customerId: { in: m.map((x) => x.id) },
-      ticketNumber: { in: fisNumaralari(no) },
-    },
-    orderBy: { createdAt: 'desc' },
-    select: { ticketNumber: true, status: true },
-  });
-  return fis ? { ok: true, soyle: sesDurumCumlesi(fis.ticketNumber, fis.status) } : notrCevap();
+  const idler = m.map((x) => x.id);
+  if (!ak) {
+    const fis = await prisma.serviceTicket.findFirst({
+      where: {
+        tenantId: b.tenantId,
+        deletedAt: null,
+        customerId: { in: m.map((x) => x.id) },
+        ticketNumber: { in: fisNumaralari(no) },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { ticketNumber: true, status: true },
+    });
+    if (fis) return { ok: true, soyle: sesDurumCumlesi(fis.ticketNumber, fis.status) };
+    if (/^\s*(SF|TSK)/i.test(ham ?? '')) return notrCevap();
+  }
+  const kayit = await kayitDurumu(b.tenantId, 'SES', no, idler, b.arayanSon10);
+  return kayit ? { ok: true, soyle: kayit } : notrCevap();
 }
 
-/** İnsana devir: aktarma numarası ve mesai varsa aktar; mesai dışında söz vermeden kaydı al. */
-async function insanaDevret(b: AracBaglami): Promise<AracCevabi> {
+/**
+ * İnsana devir: aktarma numarası ve mesai varsa aktar; mesai dışında söz
+ * vermeden kaydı al. Her durumda KAYDA GEÇER (sebep + sonuç): bayi kimin,
+ * neden insan istediğini ve aktarılıp aktarılmadığını görür.
+ */
+async function insanaDevret(b: AracBaglami, args: Record<string, unknown> = {}): Promise<AracCevabi> {
   const [a, t] = await Promise.all([
     prisma.telefonAjani.findUnique({ where: { tenantId: b.tenantId }, select: { aktarmaTelefonu: true } }),
     prisma.tenant.findUnique({
@@ -313,9 +504,30 @@ async function insanaDevret(b: AracBaglami): Promise<AracCevabi> {
       select: { workTimezone: true, workDays: true, workStartMin: true, workEndMin: true, workHolidays: true },
     }),
   ]);
-  if (!e164TR(a?.aktarmaTelefonu)) return { ok: true, devret: false, soyle: CUMLE.AKTARAMIYORUM };
-  if (t && !mesaideMi(new Date(), takvimKur(t))) return { ok: true, devret: false, soyle: CUMLE.MESAI_DISI };
-  return devirCevabi();
+  let cevap: AracCevabi;
+  let sonuc: DevirSonucu;
+  if (!e164TR(a?.aktarmaTelefonu)) {
+    cevap = { ok: true, devret: false, soyle: CUMLE.AKTARAMIYORUM };
+    sonuc = 'AKTARMA_YOK';
+  } else if (t && !mesaideMi(new Date(), takvimKur(t))) {
+    cevap = { ok: true, devret: false, soyle: CUMLE.MESAI_DISI };
+    sonuc = 'MESAI_DISI';
+  } else {
+    cevap = devirCevabi();
+    sonuc = 'AKTARILDI';
+  }
+  if (b.callId) {
+    await devirKaydet({
+      tenantId: b.tenantId,
+      kanal: 'TELEFON',
+      kaynakKimlik: b.callId,
+      arayanSon10: b.arayanSon10,
+      sebep: devirSebebi(args.sebep),
+      not: metin(args.not, 300),
+      sonuc,
+    });
+  }
+  return cevap;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -331,7 +543,8 @@ export async function gelenAramaKarari(arananNumara: unknown) {
   });
   if (!a) return gelenAramaYaniti(null);
   return gelenAramaYaniti({
-    acik: a.acik,
+    // Modül yoksa ya da platform kapattıysa asıl ajan SEÇİLMEZ: arama aktarma ajanına.
+    acik: a.acik && modulVar(a.tenant) && !platformKapali(process.env),
     kiraciEtkin: bayiEtkin(a.tenant),
     kiraciSilindi: Boolean(a.tenant.deletedAt),
     asilAgentId: a.retellAgentId,
@@ -366,6 +579,9 @@ export interface WaGirdi {
  *    müşteri tanımaz; numara iki bayide kayıtlıysa hangi bayi adına yazdığımız
  *    tahmin olur. O hâllerde taslak yine açılır, müşteriye soru sorulmaz.
  *  · Medya hiç yorumlanmaz (sayaç fotoğrafından okuma YOK).
+ *  · KARŞILAYICI: arıza kaydı açılınca müşteriye kayıt numarası (AK-12)
+ *    yazılır; cihaz belirsizse cihaz, aciliyet belirsizse "işiniz durdu mu"
+ *    bir kez sorulur. Müşteri insan isterse bayiye işaret düşer (AjanDevri).
  */
 export async function waAjanIsle(g: WaGirdi): Promise<{ cevaplandi: boolean; islem: string }> {
   const s10 = son10(g.fromPhone);
@@ -382,7 +598,7 @@ export async function waAjanIsle(g: WaGirdi): Promise<{ cevaplandi: boolean; isl
       updatedAt: { gte: new Date(Date.now() - WA_PENCERE_MS) },
     },
     orderBy: { updatedAt: 'desc' },
-    select: { id: true, bekledigi: true },
+    select: { id: true, bekledigi: true, acil: true },
   });
 
   const karar = waKarari({
@@ -390,8 +606,17 @@ export async function waAjanIsle(g: WaGirdi): Promise<{ cevaplandi: boolean; isl
     metin: g.metin,
     arizaBildirimi: looksLikeFaultReport(g.metin),
     cihazBekleyenTaslakId: acik?.bekledigi === 'CIHAZ' ? acik.id : null,
+    acilBekleyenTaslakId: acik?.bekledigi === 'ACIL' ? acik.id : null,
     acikTaslakId: acik?.id ?? null,
   });
+
+  // "İşiniz durdu mu" sorulmuştu ama bu mesaj cevap değil: soru düşer, mesaj normal işlenir.
+  if (acik?.bekledigi === 'ACIL' && karar.tur !== 'ACIL_CEVAP') {
+    await prisma.ajanTaslagi.updateMany({
+      where: { id: acik.id, tenantId: g.tenantId, bekledigi: 'ACIL' },
+      data: { bekledigi: null },
+    });
+  }
 
   let izin: boolean | null = null;
   const gonder = async (govde: string): Promise<boolean> => {
@@ -402,42 +627,77 @@ export async function waAjanIsle(g: WaGirdi): Promise<{ cevaplandi: boolean; isl
         (await numaraninBayileri(s10)).length === 1,
     );
     if (!izin) return false;
-    const yazi = `${govde}\n\n${g.tenantAdi}`;
-    const r = await sendText(g.fromPhone, yazi);
-    if (!r.ok) return false;
-    // Botun yazdığı da sohbette görünsün (gelen kutusunun 'cevap' kalıbı; yazan kişi yok).
-    await prisma.whatsAppMessage
-      .create({
-        data: {
-          tenantId: g.tenantId,
-          customerId: g.customerId ?? (idler.length === 1 ? idler[0] : null),
-          yon: 'GIDEN',
-          waMessageId: r.id ?? `ajan-${randomBytes(8).toString('hex')}`,
-          fromPhone: g.fromPhone,
-          text: yazi,
-          receivedAt: new Date(),
-          handled: true,
-          durum: 'gonderildi',
-        },
-      })
-      .catch((e) => console.error('[telefon-ajani] giden mesaj kaydedilemedi:', (e as Error)?.message));
-    return true;
+    return botYaz({
+      tenantId: g.tenantId,
+      tenantAdi: g.tenantAdi,
+      telefon: g.fromPhone,
+      customerId: g.customerId ?? (idler.length === 1 ? idler[0] : null),
+      govde,
+      ticketId: null,
+    });
   };
+
+  if (karar.tur === 'INSAN') {
+    // Önce arıza (yazdıysa) kayda geçer, sonra bayi çağrılır; müşteriye TEK mesaj.
+    let kayitMetni: string | null = null;
+    let taslakId: string | null = null;
+    if (karar.ariza.tur !== 'YOK') {
+      const r = await waArizaIsle(g, karar.ariza, idler, s10, async (govde) => {
+        kayitMetni = govde;
+        return true;
+      }, { soruSorma: true });
+      taslakId = r.taslakId ?? null;
+    }
+    await devirKaydet({
+      tenantId: g.tenantId,
+      kanal: 'WHATSAPP',
+      kaynakKimlik: g.waMessageId,
+      arayanSon10: s10,
+      sebep: 'musteri_istedi',
+      not: (g.metin ?? '').trim().slice(0, 300) || null,
+      sonuc: 'BILDIRILDI',
+      taslakId: taslakId ?? acik?.id ?? null,
+    });
+    const ok = await gonder([kayitMetni, CUMLE.WA_INSAN].filter(Boolean).join('\n\n'));
+    return { cevaplandi: ok, islem: 'INSAN' };
+  }
 
   if (karar.tur === 'TASLAK_TAMAMLA') {
     const e = cihazEsleMetin(g.metin, await musteriCihazlari(g.tenantId, idler));
+    // Cihaz cevabında iş durduğu da yazılmış olabilir ("2554ci, iş durdu").
+    const acilYazdi = acilIfadesi(g.metin);
     const sonuc = await prisma.ajanTaslagi.updateMany({
       where: { id: karar.taslakId, tenantId: g.tenantId, durum: 'BEKLIYOR' },
       data: {
         bekledigi: null,
         mesajKimlikleri: { push: g.waMessageId },
+        ...(acilYazdi ? { acil: true } : {}),
         ...(e.deviceId
           ? { deviceId: e.deviceId, cihazNeden: e.neden }
           : { soylenenSeriNo: (g.metin ?? '').trim().slice(0, 80) }),
       },
     });
     if (!sonuc.count) return { cevaplandi: false, islem: 'YOK' };
-    return { cevaplandi: await gonder(CUMLE.WA_TESEKKUR), islem: 'TASLAK_TAMAMLA' };
+    const acilSor = !acik?.acil && !acilYazdi;
+    const ok = await gonder(acilSor ? `${CUMLE.WA_TESEKKUR}\n\n${CUMLE.WA_ACIL_SOR}` : CUMLE.WA_TESEKKUR);
+    if (ok && acilSor) await bekle(g.tenantId, karar.taslakId, 'ACIL');
+    return { cevaplandi: ok, islem: 'TASLAK_TAMAMLA' };
+  }
+
+  if (karar.tur === 'ACIL_CEVAP') {
+    const sonuc = await prisma.ajanTaslagi.updateMany({
+      where: { id: karar.taslakId, tenantId: g.tenantId, durum: 'BEKLIYOR', bekledigi: 'ACIL' },
+      data: { bekledigi: null, acil: karar.acil, mesajKimlikleri: { push: g.waMessageId } },
+    });
+    if (!sonuc.count) return { cevaplandi: false, islem: 'YOK' };
+    return { cevaplandi: await gonder(karar.acil ? CUMLE.WA_ACIL_TAMAM : CUMLE.WA_TESEKKUR), islem: 'ACIL_CEVAP' };
+  }
+
+  if (karar.tur === 'KAYIT_DURUMU') {
+    const cumle = await kayitDurumu(g.tenantId, 'WA', karar.kayitNo, idler, s10);
+    if (cumle) return { cevaplandi: await gonder(cumle), islem: 'KAYIT_DURUMU' };
+    // Bulunamadı / başkasının: "böyle bir kayıt yok" DENMEZ; arızaysa o akışa düşer.
+    return waArizaIsle(g, karar.yoksa, idler, s10, gonder);
   }
 
   if (karar.tur === 'FIS_DURUMU') {
@@ -464,13 +724,57 @@ export async function waAjanIsle(g: WaGirdi): Promise<{ cevaplandi: boolean; isl
   return waArizaIsle(g, karar, idler, s10, gonder);
 }
 
+/** Müşteriden cevap beklenen soru: yalnız soru GERÇEKTEN gittiyse yazılır. */
+async function bekle(tenantId: string, taslakId: string, ne: 'CIHAZ' | 'ACIL'): Promise<void> {
+  await prisma.ajanTaslagi.updateMany({
+    where: { id: taslakId, tenantId, durum: 'BEKLIYOR' },
+    data: { bekledigi: ne },
+  });
+}
+
+/**
+ * Botun yazdığı mesaj: gönderilir ve sohbette görünsün diye GIDEN olarak
+ * kaydedilir (gelen kutusunun 'cevap' kalıbı; yazan kişi yok). Altına bayinin
+ * adı eklenir: paylaşımlı numarada müşteri kimin yazdığını bilsin.
+ */
+async function botYaz(g: {
+  tenantId: string;
+  tenantAdi: string;
+  telefon: string;
+  customerId: string | null;
+  govde: string;
+  ticketId: string | null;
+}): Promise<boolean> {
+  const yazi = `${g.govde}\n\n${g.tenantAdi}`;
+  const r = await sendText(g.telefon, yazi);
+  if (!r.ok) return false;
+  await prisma.whatsAppMessage
+    .create({
+      data: {
+        tenantId: g.tenantId,
+        customerId: g.customerId,
+        ticketId: g.ticketId,
+        yon: 'GIDEN',
+        waMessageId: r.id ?? `ajan-${randomBytes(8).toString('hex')}`,
+        fromPhone: g.telefon,
+        text: yazi,
+        receivedAt: new Date(),
+        handled: true,
+        durum: 'gonderildi',
+      },
+    })
+    .catch((e) => console.error('[telefon-ajani] giden mesaj kaydedilemedi:', (e as Error)?.message));
+  return true;
+}
+
 async function waArizaIsle(
   g: WaGirdi,
   karar: WaArizaKarari | { tur: 'YOK' },
   idler: string[],
   s10: string,
   gonder: (govde: string) => Promise<boolean>,
-): Promise<{ cevaplandi: boolean; islem: string }> {
+  secenek: { soruSorma?: boolean } = {},
+): Promise<{ cevaplandi: boolean; islem: string; taslakId?: string }> {
   if (karar.tur === 'YOK') return { cevaplandi: false, islem: 'YOK' };
 
   if (karar.tur === 'TASLAK_EKLE') {
@@ -484,9 +788,10 @@ async function waArizaIsle(
       data: {
         arizaMetni: taslakBirlestir({ arizaMetni: eski?.arizaMetni }, { arizaMetni: g.metin }).arizaMetni ?? '',
         mesajKimlikleri: { push: g.waMessageId },
+        ...(acilIfadesi(g.metin) ? { acil: true } : {}),
       },
     });
-    return { cevaplandi: false, islem: 'TASLAK_EKLE' };
+    return { cevaplandi: false, islem: 'TASLAK_EKLE', taslakId: karar.taslakId };
   }
 
   // TASLAK_AC
@@ -508,40 +813,37 @@ async function waArizaIsle(
     }
   }
   const kategori = (oneri?.faultCategory ?? faultCategoryFromLegacyText(g.metin)) as FaultCategory | null;
+  const acil = acilIfadesi(g.metin);
 
-  let taslakId: string;
+  let taslak: { id: string; kayitNo: number | null };
   try {
-    const t = await prisma.ajanTaslagi.create({
-      data: {
-        tenantId: g.tenantId,
-        kanal: 'WHATSAPP',
-        kaynakKimlik: g.waMessageId,
-        mesajKimlikleri: [g.waMessageId],
-        arayanSon10: s10,
-        customerId: idler.length === 1 ? idler[0] : null,
-        deviceId,
-        cihazNeden,
-        arizaMetni: (g.metin ?? '').trim().slice(0, 2000),
-        faultCategory: kategori,
-      },
-      select: { id: true },
+    taslak = await numaraliTaslakYaz({
+      tenantId: g.tenantId,
+      kanal: 'WHATSAPP',
+      kaynakKimlik: g.waMessageId,
+      mesajKimlikleri: [g.waMessageId],
+      arayanSon10: s10,
+      customerId: idler.length === 1 ? idler[0] : null,
+      deviceId,
+      cihazNeden,
+      arizaMetni: (g.metin ?? '').trim().slice(0, 2000),
+      faultCategory: kategori,
+      acil,
     });
-    taslakId = t.id;
   } catch (e) {
     if (benzersizHatasi(e)) return { cevaplandi: false, islem: 'YOK' };
     throw e;
   }
 
-  const cihazSor = !deviceId && cihazlar.length > 1;
-  const ok = await gonder(cihazSor ? `${CUMLE.WA_TASLAK}\n\n${CUMLE.WA_CIHAZ_SOR}` : CUMLE.WA_TASLAK);
-  // Soru yalnız GERÇEKTEN gittiyse beklenir; yoksa sonraki alakasız mesaj cihaz cevabı sanılırdı.
-  if (ok && cihazSor) {
-    await prisma.ajanTaslagi.updateMany({
-      where: { id: taslakId, tenantId: g.tenantId, durum: 'BEKLIYOR' },
-      data: { bekledigi: 'CIHAZ' },
-    });
-  }
-  return { cevaplandi: ok, islem: 'TASLAK_AC' };
+  // Tek seferde tek soru: önce cihaz (fiş cihaza açılır), cihaz belliyse aciliyet.
+  const cihazSor = !secenek.soruSorma && !deviceId && cihazlar.length > 1;
+  const acilSor = !secenek.soruSorma && !cihazSor && !acil;
+  const soru = cihazSor ? CUMLE.WA_CIHAZ_SOR : acilSor ? CUMLE.WA_ACIL_SOR : null;
+  const alindi = waTaslakAlindi(taslak.kayitNo);
+  const ok = await gonder(soru ? `${alindi}\n\n${soru}` : alindi);
+  // Soru yalnız GERÇEKTEN gittiyse beklenir; yoksa sonraki alakasız mesaj cevap sanılırdı.
+  if (ok && soru) await bekle(g.tenantId, taslak.id, cihazSor ? 'CIHAZ' : 'ACIL');
+  return { cevaplandi: ok, islem: 'TASLAK_AC', taslakId: taslak.id };
 }
 
 /**
@@ -578,6 +880,10 @@ export interface TaslakSatiri {
   acil: boolean;
   fis: { id: string; ticketNumber: string } | null;
   redSebebi: string | null;
+  /** Müşteriye söylenen kayıt numarası (AK-12); eski taslaklarda null. */
+  kayitNo: number | null;
+  /** Konuşma okunabilir mi: WhatsApp her zaman; telefonda görüşme metni geldiyse. */
+  konusmaVar: boolean;
 }
 
 export async function taslakListesi(tenantId: string, secim: 'BEKLIYOR' | 'HEPSI', limit = 50): Promise<TaslakSatiri[]> {
@@ -610,6 +916,14 @@ export async function taslakListesi(tenantId: string, secim: 'BEKLIYOR' | 'HEPSI
   const cihazBul = new Map(cihazlar.map((c) => [c.id, c]));
   const musteriBul = new Map(musteriler.map((m) => [m.id, m]));
   const fisBul = new Map(fisler.map((f) => [f.id, f]));
+  const cagriIdleri = satirlar.filter((s) => s.kanal === 'TELEFON').map((s) => s.kaynakKimlik);
+  const gorusmeler = cagriIdleri.length
+    ? new Set(
+        (
+          await prisma.ajanGorusmesi.findMany({ where: { tenantId, callId: { in: cagriIdleri } }, select: { callId: true } })
+        ).map((x) => x.callId),
+      )
+    : new Set<string>();
 
   return satirlar.map((s) => {
     const c = s.deviceId ? cihazBul.get(s.deviceId) ?? null : null;
@@ -633,6 +947,8 @@ export async function taslakListesi(tenantId: string, secim: 'BEKLIYOR' | 'HEPSI
       acil: s.acil,
       fis: s.ticketId ? fisBul.get(s.ticketId) ?? null : null,
       redSebebi: s.redSebebi,
+      kayitNo: s.kayitNo,
+      konusmaVar: s.kanal === 'WHATSAPP' || gorusmeler.has(s.kaynakKimlik),
     };
   });
 }
@@ -640,6 +956,167 @@ export async function taslakListesi(tenantId: string, secim: 'BEKLIYOR' | 'HEPSI
 export async function bekleyenTaslakSayisi(tenantId: string): Promise<number> {
   return prisma.ajanTaslagi.count({ where: { tenantId, durum: 'BEKLIYOR' } });
 }
+
+/** Menü rozeti: bayinin kararını bekleyen taslak + henüz görülmemiş insan çağrısı. */
+export async function karsilayiciRozeti(tenantId: string): Promise<number> {
+  const [taslak, devir] = await Promise.all([
+    bekleyenTaslakSayisi(tenantId),
+    prisma.ajanDevri.count({ where: { tenantId, gorulduAt: null } }).catch(() => 0),
+  ]);
+  return taslak + devir;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// KARŞILAYICI — insan çağrıları ve konuşma kaydı
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface DevirSatiri {
+  id: string;
+  kanal: string;
+  createdAt: string;
+  arayanSon10: string;
+  musteri: { id: string; name: string } | null;
+  sebep: string;
+  not: string | null;
+  sonuc: string;
+  goruldu: boolean;
+  taslak: { id: string; kayitNo: number | null } | null;
+}
+
+export async function devirListesi(tenantId: string, secim: 'YENI' | 'HEPSI', limit = 50): Promise<DevirSatiri[]> {
+  const satirlar = await prisma.ajanDevri.findMany({
+    where: { tenantId, ...(secim === 'YENI' ? { gorulduAt: null } : {}) },
+    orderBy: { createdAt: 'desc' },
+    take: Math.min(Math.max(limit, 1), 200),
+  });
+  if (!satirlar.length) return [];
+  const musteriIdleri = [...new Set(satirlar.map((s) => s.customerId).filter(Boolean) as string[])];
+  const taslakIdleri = [...new Set(satirlar.map((s) => s.taslakId).filter(Boolean) as string[])];
+  const [musteriler, taslaklar] = await Promise.all([
+    musteriIdleri.length
+      ? prisma.customer.findMany({ where: { tenantId, id: { in: musteriIdleri } }, select: { id: true, name: true } })
+      : Promise.resolve([] as { id: string; name: string }[]),
+    taslakIdleri.length
+      ? prisma.ajanTaslagi.findMany({ where: { tenantId, id: { in: taslakIdleri } }, select: { id: true, kayitNo: true } })
+      : Promise.resolve([] as { id: string; kayitNo: number | null }[]),
+  ]);
+  const mB = new Map(musteriler.map((m) => [m.id, m]));
+  const tB = new Map(taslaklar.map((t) => [t.id, t]));
+  return satirlar.map((s) => ({
+    id: s.id,
+    kanal: s.kanal,
+    createdAt: s.createdAt.toISOString(),
+    arayanSon10: s.arayanSon10,
+    musteri: s.customerId ? mB.get(s.customerId) ?? null : null,
+    sebep: s.sebep,
+    not: s.not,
+    sonuc: s.sonuc,
+    goruldu: Boolean(s.gorulduAt),
+    taslak: s.taslakId ? tB.get(s.taslakId) ?? null : null,
+  }));
+}
+
+/** Bayi "Gördüm" dedi: rozet düşer, kayıt kalır. Bulunamazsa false. */
+export async function devirGoruldu(tenantId: string, id: string, kullanici: { id: string }): Promise<boolean> {
+  const r = await prisma.ajanDevri.updateMany({
+    where: { id, tenantId, gorulduAt: null },
+    data: { gorulduAt: new Date(), gorenId: kullanici.id },
+  });
+  if (r.count) return true;
+  return Boolean(await prisma.ajanDevri.findFirst({ where: { id, tenantId }, select: { id: true } }));
+}
+
+export interface KonusmaSatiri {
+  kim: 'MUSTERI' | 'ASISTAN' | 'GIDEN';
+  metin: string;
+  zaman: string | null;
+}
+
+/** "Agent: …\nUser: …" → satırlar. Tanınmayan satır bir öncekine eklenir. */
+export function dokumuAyir(metin: string): KonusmaSatiri[] {
+  const satirlar: KonusmaSatiri[] = [];
+  for (const ham of metin.split(/\r?\n/)) {
+    const m = ham.match(/^\s*(Agent|User)\s*:\s*(.*)$/i);
+    if (m) satirlar.push({ kim: m[1].toLowerCase() === 'agent' ? 'ASISTAN' : 'MUSTERI', metin: m[2], zaman: null });
+    else if (ham.trim() && satirlar.length) satirlar[satirlar.length - 1].metin += ` ${ham.trim()}`;
+  }
+  return satirlar;
+}
+
+/**
+ * Taslağın konuşması — Servis'in verisi. Telefonda görüşme metni
+ * (call_ended'dan), WhatsApp'ta o numarayla yazışma (kaydın açılmasından
+ * 24 saat önce → karar anından 1 saat sonra).
+ */
+export async function taslakKonusmasi(
+  tenantId: string,
+  id: string,
+): Promise<{ kanal: string; satirlar: KonusmaSatiri[]; sureSn: number | null; aktarildi: boolean } | null> {
+  const t = await prisma.ajanTaslagi.findFirst({
+    where: { id, tenantId },
+    select: { kanal: true, kaynakKimlik: true, arayanSon10: true, createdAt: true, kararAt: true },
+  });
+  if (!t) return null;
+  if (t.kanal === 'TELEFON') {
+    const gr = await prisma.ajanGorusmesi.findUnique({
+      where: { tenantId_callId: { tenantId, callId: t.kaynakKimlik } },
+      select: { metin: true, sureSn: true, aktarildi: true },
+    });
+    return { kanal: t.kanal, satirlar: gr ? dokumuAyir(gr.metin) : [], sureSn: gr?.sureSn ?? null, aktarildi: Boolean(gr?.aktarildi) };
+  }
+  if (!/^\d{10}$/.test(t.arayanSon10)) return { kanal: t.kanal, satirlar: [], sureSn: null, aktarildi: false };
+  const bas = new Date(t.createdAt.getTime() - WA_PENCERE_MS);
+  const son = new Date((t.kararAt ?? new Date()).getTime() + 3_600_000);
+  const mesajlar = await prisma.$queryRaw<{ yon: string; text: string | null; receivedAt: Date }[]>`
+    SELECT "yon", "text", "receivedAt" FROM "WhatsAppMessage"
+    WHERE "tenantId" = ${tenantId}
+      AND right(regexp_replace("fromPhone", '[^0-9]', '', 'g'), 10) = ${t.arayanSon10}
+      AND "receivedAt" BETWEEN ${bas} AND ${son}
+    ORDER BY "receivedAt" ASC
+    LIMIT 80`;
+  return {
+    kanal: t.kanal,
+    satirlar: mesajlar.map((x) => ({
+      kim: x.yon === 'GIDEN' ? ('GIDEN' as const) : ('MUSTERI' as const),
+      metin: x.text ?? '',
+      zaman: x.receivedAt.toISOString(),
+    })),
+    sureSn: null,
+    aktarildi: false,
+  };
+}
+
+/**
+ * GÖRÜŞME BİTTİ (Retell call_ended) — konuşmanın metni Servis'te kalır.
+ * Kiracı YALNIZ ajan kimliğinden (asıl ya da aktarma ajanı); tanınmayan
+ * ajan yok sayılır. Modül yoksa HİÇBİR ŞEY yazılmaz. Retell aynı olayı
+ * tekrar gönderebilir: (bayi, çağrı) tekil, ikinci gelen günceller.
+ */
+export async function gorusmeKaydet(o: CagriOzeti): Promise<void> {
+  const a = await prisma.telefonAjani.findFirst({
+    where: { OR: [{ retellAgentId: o.agentId }, { retellAktarmaAgentId: o.agentId }] },
+    select: { tenantId: true, retellAgentId: true, tenant: { select: BAYI_SECIM } },
+  });
+  if (!a || !modulVar(a.tenant)) return;
+  const musteriler = o.arayanSon10 ? await numaraninMusterileri(a.tenantId, o.arayanSon10) : [];
+  const veri = {
+    ajanTuru: a.retellAgentId === o.agentId ? 'ASIL' : 'AKTARMA',
+    arayanSon10: o.arayanSon10,
+    customerId: musteriler.length === 1 ? musteriler[0].id : null,
+    baslangic: o.baslangic,
+    bitis: o.bitis,
+    sureSn: o.sureSn,
+    bitisSebebi: o.bitisSebebi,
+    aktarildi: o.aktarildi,
+    metin: o.metin,
+  };
+  await prisma.ajanGorusmesi.upsert({
+    where: { tenantId_callId: { tenantId: a.tenantId, callId: o.callId } },
+    create: { tenantId: a.tenantId, callId: o.callId, ...veri },
+    update: veri,
+  });
+}
+
 
 /** Ölçü: açılan / onaylanan (taslaktan + mesajdan) / reddedilen / bekleyen — bu ay ve toplam. */
 export async function taslakSayaci(
@@ -824,10 +1301,12 @@ export async function taslakOnayla(
 
   const bayi = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { locale: true } });
   const m = ajanMetni(bayi?.locale);
-  const not = doldurMetin(m.fisNotu, {
-    kanal: m.kanal[t.kanal] ?? t.kanal,
-    numara: t.arayanSon10 ? numaraGoster(t.arayanSon10) : m.numaraGizli,
-  });
+  const kayit = kayitNoGoster(t.kayitNo);
+  const not =
+    doldurMetin(m.fisNotu, {
+      kanal: m.kanal[t.kanal] ?? t.kanal,
+      numara: t.arayanSon10 ? numaraGoster(t.arayanSon10) : m.numaraGizli,
+    }) + (kayit ? ` · ${kayit}` : '');
   const mesajlar = t.kanal === 'WHATSAPP' ? t.mesajKimlikleri : [];
 
   const fis = await fisNumarasiylaOlustur(tenantId, (ticketNumber) =>
@@ -894,7 +1373,50 @@ export async function taslakOnayla(
     entityId: id,
     newValue: { ticketId: fis.id, ticketNumber: fis.ticketNumber, kanal: t.kanal },
   });
+  if (t.kanal === 'WHATSAPP') {
+    await fisAcildiBildir(tenantId, { kayitNo: t.kayitNo, arayanSon10: t.arayanSon10, customerId: cihaz.customerId }, fis).catch(
+      (e) => console.error('[karsilayici] fiş bildirimi:', (e as Error)?.message),
+    );
+  }
   return { ticketId: fis.id, ticketNumber: fis.ticketNumber };
+}
+
+/**
+ * Kayıt fişe dönüştü → müşteriye "AK-12 için SF-345 açıldı" (yalnız WhatsApp
+ * kaydında). Şablonsuz serbest metin yalnız MÜŞTERİNİN son mesajından
+ * sonraki 24 saatte gidebilir (Meta kuralı; bu pencerede ücretsiz); pencere
+ * kapandıysa YAZILMAZ. Cevap kurallarıyla aynı kapılar: platform numarası,
+ * bayinin kendi numarası yok, numara tek bayide, demo değil.
+ * Telefon kaydında mesaj gitmez (onaylı şablon gerekir): müşteri kayıt
+ * numarasıyla arayıp sorabilir.
+ */
+async function fisAcildiBildir(
+  tenantId: string,
+  t: { kayitNo: number | null; arayanSon10: string; customerId: string },
+  fis: { id: string; ticketNumber: string },
+): Promise<boolean> {
+  if (!/^\d{10}$/.test(t.arayanSon10) || !waOutConfigured()) return false;
+  const bayi = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true, whatsappPhoneId: true } });
+  if (!bayi || bayi.whatsappPhoneId) return false;
+  if (await disariyaMesajKapali(tenantId)) return false;
+  if ((await numaraninBayileri(t.arayanSon10)).length !== 1) return false;
+  const son = await prisma.$queryRaw<{ fromPhone: string }[]>`
+    SELECT "fromPhone" FROM "WhatsAppMessage"
+    WHERE "tenantId" = ${tenantId}
+      AND "yon" = 'GELEN'
+      AND right(regexp_replace("fromPhone", '[^0-9]', '', 'g'), 10) = ${t.arayanSon10}
+      AND "receivedAt" >= ${new Date(Date.now() - WA_PENCERE_MS + 5 * 60_000)}
+    ORDER BY "receivedAt" DESC
+    LIMIT 1`;
+  if (!son.length) return false;
+  return botYaz({
+    tenantId,
+    tenantAdi: bayi.name,
+    telefon: son[0].fromPhone,
+    customerId: t.customerId,
+    govde: waFisAcildi(t.kayitNo, fis.ticketNumber),
+    ticketId: fis.id,
+  });
 }
 
 export async function taslakReddet(tenantId: string, id: string, kullanici: { id: string }, sebep: unknown): Promise<void> {
@@ -922,7 +1444,7 @@ export async function taslakReddet(tenantId: string, id: string, kullanici: { id
 export async function ajanAyarDurumu(tenantId: string) {
   const [a, t] = await Promise.all([
     prisma.telefonAjani.findUnique({ where: { tenantId } }),
-    prisma.tenant.findUnique({ where: { id: tenantId }, select: { whatsappPhoneId: true } }),
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { whatsappPhoneId: true, ...BAYI_SECIM } }),
   ]);
   const whatsappKurulu = Boolean(t?.whatsappPhoneId) || paylasimliWhatsappAcik();
   const kurulu = Boolean(a?.retellAgentId && a?.retellAktarmaAgentId && a?.retellSenkronAt);
@@ -938,6 +1460,10 @@ export async function ajanAyarDurumu(tenantId: string) {
     retellHata: a?.retellHata ?? null,
     whatsappKurulu,
     hazirlik: hazirlikListesi(process.env as KurulumOrtami, { aktarmaTelefonu, hatNumarasi, kurulu }, whatsappKurulu),
+    /** Bayide KARŞILAYICI ek modülü var mı (yoksa düğme açılamaz). */
+    modul: modulVar(t),
+    /** Platform geneli acil kapatma (KARSILAYICI_KAPALI) açık mı. */
+    platformKapali: platformKapali(process.env),
   };
 }
 
@@ -1035,7 +1561,7 @@ export function ajaniSenkronla(tenantId: string, kim: Kim): Promise<KurulumSonuc
   return ajaniSagla(tenantId, kim, { hatBagla: false, yeniOlustur: false });
 }
 
-type AyarHatasi = 'GECERSIZ_TELEFON_NUMARASI';
+type AyarHatasi = 'GECERSIZ_TELEFON_NUMARASI' | 'MODUL_YOK';
 
 /**
  * Bayi yöneticisinin ayarı: aç/kapa, asistan adı, aktarma numarası.
@@ -1048,6 +1574,11 @@ export async function ayarDegistir(
   g: { acik?: unknown; asistanAdi?: unknown; aktarmaTelefonu?: unknown },
 ): Promise<{ ok: true; senkron: KurulumSonucu | null } | { ok: false; kod: AyarHatasi }> {
   const once = await prisma.telefonAjani.findUnique({ where: { tenantId } });
+  // Ücretli modül: paketinde olmayan bayi asistanı AÇAMAZ (kapatmak her zaman serbest).
+  if (g.acik === true && !(once?.acik ?? false)) {
+    const t = await prisma.tenant.findUnique({ where: { id: tenantId }, select: BAYI_SECIM });
+    if (!modulVar(t)) return { ok: false, kod: 'MODUL_YOK' };
+  }
   const deg: {
     acik?: boolean;
     asistanAdi?: string;
@@ -1168,4 +1699,5 @@ export const servisSesUyarlayici: SesUyarlayici = {
   aracCalistir,
   hataCevabi,
   gelenArama: gelenAramaKarari,
+  cagriBitti: gorusmeKaydet,
 };
