@@ -134,7 +134,41 @@ export async function POST(req: Request) {
 
     try {
         const body = await req.json();
-        const { customerId, type, product, amount, method, notes, date } = body;
+        const { customerId, type, product, amount, method, notes, date, satirlar } = body;
+
+        // Çok satırlı satış (Logo faturası gibi): her satır cariye ayrı bir SALE
+        // kaydı olarak düşer; hepsi tek işlemde yazılır, biri bozuksa hiçbiri yazılmaz.
+        if (type === 'SALE' && Array.isArray(satirlar)) {
+            if (!customerId) return NextResponse.json({ error: 'customerId zorunlu' }, { status: 400 });
+            if (satirlar.length === 0 || satirlar.length > 100) return ucHatasi('SATIS_KAYDI_ICIN_URUN_HIZMET', 400);
+            const temiz: { product: string; amount: number }[] = [];
+            for (const s of satirlar) {
+                const ad = typeof s?.product === 'string' ? s.product.trim().slice(0, 300) : '';
+                if (!ad) return ucHatasi('SATIS_KAYDI_ICIN_URUN_HIZMET', 400);
+                const t = validateAmount(s?.amount);
+                if (!t) return ucHatasi('GECERLI_POZITIF_BIR_TUTAR_GIRIN', 400);
+                temiz.push({ product: ad, amount: t });
+            }
+            const owned = await prisma.customer.findFirst({ where: { id: customerId, tenantId: user.tenantId }, select: { id: true } });
+            if (!owned) return ucHatasi('MUSTERI_BULUNAMADI', 404);
+            const tarih = date ? new Date(date) : new Date();
+            const kayitlar = await prisma.$transaction(temiz.map(s => prisma.accountEntry.create({
+                data: {
+                    tenantId: user.tenantId,
+                    customerId,
+                    type: 'SALE' as AccountEntryType,
+                    product: s.product,
+                    amount: s.amount,
+                    method: (method || 'CASH') as string,
+                    notes: notes || null,
+                    createdByUserId: user.id,
+                    createdByName: user.name,
+                    date: tarih,
+                },
+                select: { id: true },
+            })));
+            return NextResponse.json({ ok: true, adet: kayitlar.length });
+        }
 
         if (!customerId || !type || !amount) {
             return NextResponse.json({ error: 'customerId, type, amount zorunlu' }, { status: 400 });

@@ -17,6 +17,18 @@ interface EkstreSatiri { id:string; kaynak:'SERVIS'|'FATURA'; tip:'BORC'|'ODEME'
 interface CustDetail { customer:{id:string;name:string;phone:string;address:string|null;email:string|null}; entries:Entry[]; ekstre?:EkstreSatiri[]; summary:{totalSales:number;totalPayments:number;balance:number;servisBorc?:number;faturaBorc?:number;toplamOdeme?:number;sonOdeme?:{tarih:string;tutar:number}|null;entryCount:number}; }
 
 interface StockItem { id:string; source:'PART'|'PRINTER'; name:string; sku?:string|null; category?:string|null; brand?:string|null; model?:string|null; color?:string|null; condition?:string|null; group?:string|null; buyPrice:number; sellPrice:number; stockQty:number; notes?:string|null; }
+interface Satir { key:number; ara:string; stok:StockItem|null; adet:string; birim:string; }
+const adetSayi = (v: string) => { const n = Math.floor(Number(v)); return n >= 1 ? n : 1; };
+const yuvarla = (n: number) => Math.round(n * 100) / 100;
+// Birim fiyat metin kutusu: "750,50" de "750.50" de olur; harf/bilimsel yazım kabul edilmez.
+// "1.500" ve "1.500,50" binlik noktalı yazılır (1500 / 1500.50); "12.5" ondalıktır.
+const fiyatSayi = (v: string) => {
+  let t = v.trim().replace(/\s/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  return /^\d+(\.\d{0,2})?$/.test(t) ? Number(t) : 0;
+};
+const satirTutari = (s: Satir) => { const b = fiyatSayi(s.birim); return b > 0 ? yuvarla(b * adetSayi(s.adet)) : 0; };
 // Etiketler sözlükte (muhasebe.yontem); kod veritabanına yazılan şey.
 const METHODS = ['CASH', 'CARD', 'TRANSFER', 'OPEN_ACCOUNT', 'OTHER'];
 
@@ -69,13 +81,15 @@ export default function AccountingPage() {
   const [channels, setChannels] = useState<{sms:boolean;whatsapp:boolean}|null>(null);
   // Stok picker
   const [allStock, setAllStock] = useState<StockItem[]>([]);
-  const [formStockSearch, setFormStockSearch] = useState('');
-  const [showStockDrop, setShowStockDrop] = useState(false);
-  const [formStockItem, setFormStockItem] = useState<StockItem|null>(null);
-  // Satış satırının adedi. Kayıt tablosunda adet sütunu yok: Tutar = birim × adet
-  // olarak gider, adet 1'den büyükse ürün adına "3 × Ürün" diye yazılır (ekstrede görünür).
-  const [formAdet, setFormAdet] = useState('1');
-  const sonAdet = useRef(1); // kutu bir an boş kalsa da Tutar'ın hesaplandığı adet
+  // Satış satırları (Logo faturası gibi): "+ Ekle" yeni satır açar. Her satır
+  // cariye ayrı kayıt olarak düşer. Kayıt tablosunda adet sütunu yok: Tutar =
+  // birim × adet gider, adet 1'den büyükse ürün adına "3 × Ürün" yazılır.
+  const satirNo = useRef(1);
+  const yeniSatir = (): Satir => ({ key: satirNo.current++, ara: '', stok: null, adet: '1', birim: '' });
+  const [satirlar, setSatirlar] = useState<Satir[]>(() => [{ key: 0, ara: '', stok: null, adet: '1', birim: '' }]);
+  const [acikSatir, setAcikSatir] = useState<number|null>(null); // stok listesi açık olan satır
+  const hedefSatir = useRef<number|null>(null); // stoktan seçilen ürün hangi satıra yazılacak
+  const odaklan = useRef<number|null>(null); // "+ Ekle" sonrası imleç gidecek satır
   // Hızlı stok ekleme
   const [quickAddStock, setQuickAddStock] = useState(false);
   const [quickStockName, setQuickStockName] = useState('');
@@ -119,7 +133,7 @@ export default function AccountingPage() {
 
   // Dropdown'ları dışarı tıklayınca kapat
   useEffect(() => {
-    const handler = () => { setShowCustDrop(false); setShowStockDrop(false); };
+    const handler = () => { setShowCustDrop(false); setAcikSatir(null); };
     document.addEventListener('click', handler);
     return () => document.removeEventListener('click', handler);
   }, []);
@@ -165,32 +179,42 @@ export default function AccountingPage() {
   const resetForm = () => {
     setForm({type:'SALE', customerId:'', product:'', amount:'', method:'CASH', notes:'', date: new Date().toISOString().split('T')[0]});
     setFormCustSearch(''); setFormSelCust(null); setShowCustDrop(false);
-    setFormStockSearch(''); setFormStockItem(null); setShowStockDrop(false);
-    setFormAdet('1'); sonAdet.current = 1;
+    setSatirlar([yeniSatir()]); setAcikSatir(null); hedefSatir.current = null;
   };
 
-  const adetSayi = (v: string) => { const n = Math.floor(Number(v)); return n >= 1 ? n : 1; };
+  const satirDegis = (key: number, d: Partial<Satir>) =>
+    setSatirlar(l => l.map(s => s.key === key ? { ...s, ...d } : s));
 
+  // Stoktan seçilen ürünü hedef satıra yazar; hedef yoksa ilk boş satıra,
+  // o da yoksa yeni satır açar (Stok sekmesindeki "Sat" düğmesi buradan gelir).
   const selectStockItem = (item: StockItem) => {
-    setFormStockItem(item);
-    setFormStockSearch(item.name);
-    const adet = sonAdet.current;
-    setForm(f => ({ ...f, product: item.name, amount: item.sellPrice > 0 ? String(Math.round(item.sellPrice * adet * 100) / 100) : f.amount }));
-    setShowStockDrop(false);
+    const hedef = hedefSatir.current;
+    const doldurulmus = (s: Satir): Satir => ({ ...s, ara: item.name, stok: item, birim: item.sellPrice > 0 ? String(item.sellPrice) : s.birim });
+    setSatirlar(l => {
+      if (hedef !== null && l.some(s => s.key === hedef)) return l.map(s => s.key === hedef ? doldurulmus(s) : s);
+      const bos = l.find(s => !s.ara.trim());
+      if (bos) return l.map(s => s.key === bos.key ? doldurulmus(s) : s);
+      return [...l, doldurulmus(yeniSatir())];
+    });
+    setAcikSatir(null); hedefSatir.current = null;
   };
 
-  // Adet değişince Tutar'ı birim fiyat üzerinden yeniden hesaplar
-  // (birim = stoktaki satış fiyatı, yoksa şu anki tutar ÷ eski adet).
-  const adetDegis = (v: string) => {
-    setFormAdet(v);
-    if (v === '') return;
-    const eski = sonAdet.current, yeni = adetSayi(v);
-    sonAdet.current = yeni;
-    setForm(f => {
-      const birim = formStockItem && formStockItem.sellPrice > 0 ? formStockItem.sellPrice : (f.amount ? Number(f.amount) / eski : 0);
-      return birim > 0 ? { ...f, amount: String(Math.round(birim * yeni * 100) / 100) } : f;
-    });
+  // "+ Ekle": yeni boş satır açar ve imleci onun ürün kutusuna koyar.
+  const satirEkle = () => {
+    const s = yeniSatir();
+    odaklan.current = s.key;
+    setSatirlar(l => [...l, s]);
   };
+  // Yeni satır ekrana çizildikten sonra imleci ürün kutusuna koy.
+  useEffect(() => {
+    if (odaklan.current === null) return;
+    (document.getElementById(`satir-urun-${odaklan.current}`) as HTMLInputElement | null)?.focus();
+    odaklan.current = null;
+  }, [satirlar]);
+  const satirSil = (key: number) => setSatirlar(l => l.length > 1 ? l.filter(s => s.key !== key) : [yeniSatir()]);
+  // Tamamen boş satırlar (ürün yok, fiyat yok) kayıtta yok sayılır.
+  const doluSatirlar = satirlar.filter(s => s.ara.trim() || s.birim.trim());
+  const satisToplami = yuvarla(doluSatirlar.reduce((t, s) => t + satirTutari(s), 0));
 
   const handleQuickAddStock = async () => {
     if (!quickStockName.trim()) { alert(sz.muhasebe.urunAdiZorunlu); return; }
@@ -233,9 +257,20 @@ export default function AccountingPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.customerId) { alert(sz.muhasebe.musteriSecin); return; }
+    let gonder: any = form;
+    if (form.type === 'SALE') {
+      if (doluSatirlar.length === 0) { alert(sz.muhasebe.satirEksik); return; }
+      const eksik = doluSatirlar.findIndex(s => !s.ara.trim() || satirTutari(s) <= 0);
+      if (eksik >= 0) { alert(doldur(sz.muhasebe.satirEksikNo, { n: satirlar.indexOf(doluSatirlar[eksik]) + 1 })); return; }
+      gonder = {
+        ...form, product: undefined, amount: undefined,
+        satirlar: doluSatirlar.map(s => {
+          const adet = adetSayi(s.adet), ad = s.ara.trim();
+          return { product: adet > 1 ? `${adet} × ${ad}` : ad, amount: satirTutari(s) };
+        }),
+      };
+    }
     setSaving(true);
-    const adet = sonAdet.current;
-    const gonder = form.type === 'SALE' && adet > 1 && form.product.trim() ? { ...form, product: `${adet} × ${form.product.trim()}` } : form;
     const res = await fetch('/api/muhasebe', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(gonder) });
     if (res.ok) {
       resetForm();
@@ -820,69 +855,109 @@ export default function AccountingPage() {
                   </div>
                 )}
               </div>
-              {form.type === 'SALE' && (
-                <div style={{position:'relative'}}>
-                  <label style={lbl}>{sz.muhasebe.urunHizmet} <span style={{fontWeight:'400',color:'#9ca3af',fontSize:'0.72rem'}}>{sz.muhasebe.stoktanSec}</span></label>
-                  <div style={{display:'flex',gap:'0.4rem'}}>
-                    <div style={{position:'relative',flex:1}}>
-                      <input style={inp} value={formStockSearch}
-                        onClick={e=>e.stopPropagation()}
-                        onChange={e=>{ const v=e.target.value; setFormStockSearch(v); setForm(f=>({...f,product:v})); setShowStockDrop(true); if(!v) setFormStockItem(null); }}
-                        onFocus={()=>setShowStockDrop(true)}
-                        placeholder={sz.muhasebe.stokAraYer} autoComplete="off" />
-                      {formStockItem && <span style={{position:'absolute',right:'0.5rem',top:'50%',transform:'translateY(-50%)',color:'#10b981',fontSize:'0.85rem'}}>✓</span>}
-                      {showStockDrop && (
-                        <div onClick={e=>e.stopPropagation()} style={{position:'absolute',top:'100%',left:0,right:0,zIndex:300,backgroundColor:'white',border:'1px solid #d1d5db',borderRadius:'0.5rem',maxHeight:'200px',overflowY:'auto',boxShadow:'0 4px 16px rgba(0,0,0,0.15)',marginTop:'2px'}}>
-                          {allStock.filter(i=> !formStockSearch || i.name.toLowerCase().includes(formStockSearch.toLowerCase())).slice(0,12).map(item=>(
-                            <div key={item.id} onClick={()=>selectStockItem(item)}
-                              style={{padding:'0.45rem 0.75rem',cursor:'pointer',borderBottom:'1px solid #f3f4f6',display:'flex',justifyContent:'space-between',alignItems:'center'}}
-                              onMouseEnter={e=>(e.currentTarget.style.backgroundColor='#f3f4f6')}
-                              onMouseLeave={e=>(e.currentTarget.style.backgroundColor='white')}>
-                              <div>
-                                <div style={{fontWeight:'600',fontSize:'0.85rem'}}>{item.name}</div>
-                                <div style={{fontSize:'0.7rem',color:'#9ca3af'}}>{item.source==='PART'?'🔧':'🖨️'} {doldur(sz.muhasebe.stokAdet, { n: item.stockQty })}</div>
-                              </div>
-                              {item.sellPrice>0 && <span style={{fontWeight:'700',color:'#10b981',fontSize:'0.85rem',whiteSpace:'nowrap'}}>{b.para(item.sellPrice)}</span>}
-                            </div>
-                          ))}
-                          {allStock.length===0 && <div style={{padding:'0.6rem 0.75rem',fontSize:'0.8rem',color:'#9ca3af'}}>{sz.muhasebe.stokBulunamadi}</div>}
-                          <div onClick={()=>{ setShowStockDrop(false); setQuickStockName(formStockSearch); setQuickAddStock(true); }}
-                            style={{padding:'0.5rem 0.75rem',cursor:'pointer',fontSize:'0.82rem',color:'#15803d',fontWeight:'600',borderTop:'2px solid #e5e7eb',backgroundColor:'#f0fdf4',display:'flex',alignItems:'center',gap:'0.4rem'}}
-                            onMouseEnter={e=>(e.currentTarget.style.backgroundColor='#dcfce7')}
-                            onMouseLeave={e=>(e.currentTarget.style.backgroundColor='#f0fdf4')}>
-                            {doldur(sz.muhasebe.stokaEkleSec, { q: formStockSearch || sz.muhasebe.yeniUrun })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    <button type="button" title={sz.muhasebe.stokaEkleIpucu}
-                      onClick={()=>{ setQuickStockName(formStockSearch); setQuickAddStock(true); }}
-                      style={{padding:'0 0.75rem',backgroundColor:'#f0fdf4',color:'#15803d',border:'1px solid #86efac',borderRadius:'0.5rem',cursor:'pointer',fontSize:'0.8rem',fontWeight:'600',whiteSpace:'nowrap'}}>
-                      📦+
-                    </button>
-                  </div>
+              {form.type === 'PAYMENT' && (
+                <div>
+                  <label style={lbl}>{doldur(sz.muhasebe.tutar, { birim: b.simge })}</label>
+                  <input required type="number" step="0.01" min="0" style={inp} value={form.amount} onChange={e => setForm({...form,amount:e.target.value})} placeholder="0.00" />
                 </div>
               )}
-              <div style={{display:'flex',gap:'0.4rem'}}>
-                {form.type === 'SALE' && (
-                  <div style={{width:'4.5rem',flexShrink:0}}>
-                    <label style={{...lbl,textAlign:'center'}}>{sz.muhasebe.adet}</label>
-                    <input type="number" min="1" step="1" inputMode="numeric" aria-label={sz.muhasebe.adet}
-                      style={{...inp,textAlign:'center',padding:'0.5rem 0.3rem'}} value={formAdet}
-                      onChange={e=>adetDegis(e.target.value)} onBlur={()=>{ if(formAdet==='') setFormAdet(String(sonAdet.current)); else if(adetSayi(formAdet)!==Number(formAdet)) setFormAdet(String(adetSayi(formAdet))); }} />
+            </div>
+            {form.type === 'SALE' && (
+              <div style={{marginBottom:'1rem'}}>
+                <label style={lbl}>{sz.muhasebe.urunHizmet} <span style={{fontWeight:'400',color:'#9ca3af',fontSize:'0.72rem'}}>{sz.muhasebe.stoktanSec}</span></label>
+                {/* Dar ekranda tablo yatay kayar; stok listesi açıkken kap serbest kalır, yoksa liste kırpılır. */}
+                <div style={{overflowX:acikSatir!==null?'visible':'auto',border:'1px solid #e5e7eb',borderRadius:'0.5rem'}}>
+                  <table style={{width:'100%',minWidth:'40rem',borderCollapse:'collapse',fontSize:'0.85rem'}}>
+                    <thead>
+                      <tr style={{backgroundColor:'#f9fafb',color:'#6b7280',fontSize:'0.75rem',textAlign:'left'}}>
+                        <th style={{padding:'0.5rem',width:'2rem',textAlign:'center'}}>#</th>
+                        <th style={{padding:'0.5rem'}}>{sz.muhasebe.satirUrun}</th>
+                        <th style={{padding:'0.5rem',width:'5rem',textAlign:'center'}}>{sz.muhasebe.adet}</th>
+                        <th style={{padding:'0.5rem',width:'8rem',textAlign:'right'}}>{doldur(sz.muhasebe.satirBirim, { birim: b.simge })}</th>
+                        <th style={{padding:'0.5rem',width:'7rem',textAlign:'right'}}>{sz.muhasebe.satirTutar}</th>
+                        <th style={{padding:'0.5rem',width:'2.75rem'}}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {satirlar.map((s, i) => {
+                        const q = s.ara.toLocaleLowerCase('tr-TR');
+                        return (
+                        <tr key={s.key} style={{borderTop:'1px solid #f3f4f6',verticalAlign:'top'}}>
+                          <td style={{padding:'0.5rem',textAlign:'center',color:'#9ca3af',paddingTop:'0.95rem'}}>{i + 1}</td>
+                          <td style={{padding:'0.4rem'}}>
+                            <div style={{display:'flex',gap:'0.4rem'}}>
+                              <div style={{position:'relative',flex:1}}>
+                                <input id={`satir-urun-${s.key}`} style={inp} value={s.ara}
+                                  onClick={e=>e.stopPropagation()}
+                                  onChange={e=>{ satirDegis(s.key, { ara: e.target.value, stok: null }); setAcikSatir(s.key); }}
+                                  onFocus={()=>setAcikSatir(s.key)}
+                                  placeholder={sz.muhasebe.stokAraYer} autoComplete="off" />
+                                {s.stok && <span style={{position:'absolute',right:'0.5rem',top:'50%',transform:'translateY(-50%)',color:'#10b981',fontSize:'0.85rem'}}>✓</span>}
+                                {acikSatir === s.key && (
+                                  <div onClick={e=>e.stopPropagation()} style={{position:'absolute',top:'100%',left:0,right:0,zIndex:300,backgroundColor:'white',border:'1px solid #d1d5db',borderRadius:'0.5rem',maxHeight:'200px',overflowY:'auto',boxShadow:'0 4px 16px rgba(0,0,0,0.15)',marginTop:'2px'}}>
+                                    {allStock.filter(it=> !q || it.name.toLocaleLowerCase('tr-TR').includes(q)).slice(0,12).map(item=>(
+                                      <div key={item.id} onClick={()=>{ hedefSatir.current = s.key; selectStockItem(item); }}
+                                        style={{padding:'0.45rem 0.75rem',cursor:'pointer',borderBottom:'1px solid #f3f4f6',display:'flex',justifyContent:'space-between',alignItems:'center'}}
+                                        onMouseEnter={e=>(e.currentTarget.style.backgroundColor='#f3f4f6')}
+                                        onMouseLeave={e=>(e.currentTarget.style.backgroundColor='white')}>
+                                        <div>
+                                          <div style={{fontWeight:'600',fontSize:'0.85rem'}}>{item.name}</div>
+                                          <div style={{fontSize:'0.7rem',color:'#9ca3af'}}>{item.source==='PART'?'🔧':'🖨️'} {doldur(sz.muhasebe.stokAdet, { n: item.stockQty })}</div>
+                                        </div>
+                                        {item.sellPrice>0 && <span style={{fontWeight:'700',color:'#10b981',fontSize:'0.85rem',whiteSpace:'nowrap'}}>{b.para(item.sellPrice)}</span>}
+                                      </div>
+                                    ))}
+                                    {allStock.length===0 && <div style={{padding:'0.6rem 0.75rem',fontSize:'0.8rem',color:'#9ca3af'}}>{sz.muhasebe.stokBulunamadi}</div>}
+                                    <div onClick={()=>{ setAcikSatir(null); hedefSatir.current = s.key; setQuickStockName(s.ara); setQuickAddStock(true); }}
+                                      style={{padding:'0.5rem 0.75rem',cursor:'pointer',fontSize:'0.82rem',color:'#15803d',fontWeight:'600',borderTop:'2px solid #e5e7eb',backgroundColor:'#f0fdf4',display:'flex',alignItems:'center',gap:'0.4rem'}}
+                                      onMouseEnter={e=>(e.currentTarget.style.backgroundColor='#dcfce7')}
+                                      onMouseLeave={e=>(e.currentTarget.style.backgroundColor='#f0fdf4')}>
+                                      {doldur(sz.muhasebe.stokaEkleSec, { q: s.ara || sz.muhasebe.yeniUrun })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                              <button type="button" title={sz.muhasebe.stokaEkleIpucu}
+                                onClick={()=>{ hedefSatir.current = s.key; setQuickStockName(s.ara); setQuickAddStock(true); }}
+                                style={{padding:'0 0.6rem',backgroundColor:'#f0fdf4',color:'#15803d',border:'1px solid #86efac',borderRadius:'0.5rem',cursor:'pointer',fontSize:'0.8rem',fontWeight:'600',whiteSpace:'nowrap'}}>
+                                📦+
+                              </button>
+                            </div>
+                          </td>
+                          <td style={{padding:'0.4rem'}}>
+                            <input type="number" min="1" step="1" inputMode="numeric" aria-label={sz.muhasebe.adet}
+                              style={{...inp,textAlign:'center',padding:'0.5rem 0.3rem'}} value={s.adet}
+                              onFocus={()=>setAcikSatir(null)} onChange={e=>satirDegis(s.key, { adet: e.target.value })}
+                              onBlur={()=>{ if (String(adetSayi(s.adet)) !== s.adet) satirDegis(s.key, { adet: String(adetSayi(s.adet)) }); }} />
+                          </td>
+                          <td style={{padding:'0.4rem'}}>
+                            <input type="text" inputMode="decimal" aria-label={doldur(sz.muhasebe.satirBirim, { birim: b.simge })}
+                              style={{...inp,textAlign:'right'}} value={s.birim} placeholder="0.00"
+                              onFocus={()=>setAcikSatir(null)} onChange={e=>satirDegis(s.key, { birim: e.target.value.replace(/[^0-9.,]/g, '') })}
+                              onKeyDown={e=>{ if (e.key === 'Enter' && i === satirlar.length - 1) { e.preventDefault(); satirEkle(); } }} />
+                          </td>
+                          <td style={{padding:'0.5rem',textAlign:'right',fontWeight:600,paddingTop:'0.95rem',whiteSpace:'nowrap'}}>{b.para(satirTutari(s))}</td>
+                          <td style={{padding:'0.4rem',textAlign:'center'}}>
+                            <button type="button" onClick={()=>satirSil(s.key)} title={sz.muhasebe.satirSil} aria-label={sz.muhasebe.satirSil}
+                              style={{width:'2.25rem',height:'2.25rem',border:'1px solid #fecaca',backgroundColor:'#fef2f2',color:'#dc2626',borderRadius:'0.5rem',cursor:'pointer'}}>🗑</button>
+                          </td>
+                        </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:'0.6rem',gap:'0.75rem',flexWrap:'wrap'}}>
+                  <button type="button" onClick={satirEkle}
+                    style={{backgroundColor:'#facc15',color:'#422006',padding:'0.55rem 1.1rem',borderRadius:'0.5rem',border:'none',fontWeight:700,cursor:'pointer'}}>
+                    {sz.muhasebe.satirEkle}
+                  </button>
+                  <div style={{fontSize:'0.95rem',color:'#374151'}}>
+                    {doldur(sz.muhasebe.satirToplam, { n: doluSatirlar.length })} <strong style={{fontSize:'1.1rem',color:'#111827'}}>{b.para(satisToplami)}</strong>
                   </div>
-                )}
-                <div style={{flex:1,minWidth:0}}>
-                <label style={lbl}>{doldur(sz.muhasebe.tutar, { birim: b.simge })}</label>
-                <input required type="number" step="0.01" min="0" style={inp} value={form.amount} onChange={e => setForm({...form,amount:e.target.value})} placeholder="0.00" />
-                {form.type === 'SALE' && sonAdet.current > 1 && Number(form.amount) > 0 && (
-                  <div style={{fontSize:'0.72rem',color:'#6b7280',marginTop:'0.25rem'}}>
-                    {doldur(sz.muhasebe.adetBirim, { n: sonAdet.current, birim: b.para(Math.round(Number(form.amount) / sonAdet.current * 100) / 100) })}
-                  </div>
-                )}
                 </div>
               </div>
-            </div>
+            )}
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(11rem,1fr))',gap:'1rem',marginBottom:'1rem'}}>
               <div>
                 <label style={lbl}>{sz.muhasebe.odemeYontemi}</label>
