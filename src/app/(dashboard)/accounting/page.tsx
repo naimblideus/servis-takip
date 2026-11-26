@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { openPrintable } from '@/lib/print';
 import { useT, useBicim } from '@/lib/i18n/client';
@@ -72,6 +72,10 @@ export default function AccountingPage() {
   const [formStockSearch, setFormStockSearch] = useState('');
   const [showStockDrop, setShowStockDrop] = useState(false);
   const [formStockItem, setFormStockItem] = useState<StockItem|null>(null);
+  // Satış satırının adedi. Kayıt tablosunda adet sütunu yok: Tutar = birim × adet
+  // olarak gider, adet 1'den büyükse ürün adına "3 × Ürün" diye yazılır (ekstrede görünür).
+  const [formAdet, setFormAdet] = useState('1');
+  const sonAdet = useRef(1); // kutu bir an boş kalsa da Tutar'ın hesaplandığı adet
   // Hızlı stok ekleme
   const [quickAddStock, setQuickAddStock] = useState(false);
   const [quickStockName, setQuickStockName] = useState('');
@@ -162,13 +166,30 @@ export default function AccountingPage() {
     setForm({type:'SALE', customerId:'', product:'', amount:'', method:'CASH', notes:'', date: new Date().toISOString().split('T')[0]});
     setFormCustSearch(''); setFormSelCust(null); setShowCustDrop(false);
     setFormStockSearch(''); setFormStockItem(null); setShowStockDrop(false);
+    setFormAdet('1'); sonAdet.current = 1;
   };
+
+  const adetSayi = (v: string) => { const n = Math.floor(Number(v)); return n >= 1 ? n : 1; };
 
   const selectStockItem = (item: StockItem) => {
     setFormStockItem(item);
     setFormStockSearch(item.name);
-    setForm(f => ({ ...f, product: item.name, amount: item.sellPrice > 0 ? String(item.sellPrice) : f.amount }));
+    const adet = sonAdet.current;
+    setForm(f => ({ ...f, product: item.name, amount: item.sellPrice > 0 ? String(Math.round(item.sellPrice * adet * 100) / 100) : f.amount }));
     setShowStockDrop(false);
+  };
+
+  // Adet değişince Tutar'ı birim fiyat üzerinden yeniden hesaplar
+  // (birim = stoktaki satış fiyatı, yoksa şu anki tutar ÷ eski adet).
+  const adetDegis = (v: string) => {
+    setFormAdet(v);
+    if (v === '') return;
+    const eski = sonAdet.current, yeni = adetSayi(v);
+    sonAdet.current = yeni;
+    setForm(f => {
+      const birim = formStockItem && formStockItem.sellPrice > 0 ? formStockItem.sellPrice : (f.amount ? Number(f.amount) / eski : 0);
+      return birim > 0 ? { ...f, amount: String(Math.round(birim * yeni * 100) / 100) } : f;
+    });
   };
 
   const handleQuickAddStock = async () => {
@@ -213,7 +234,9 @@ export default function AccountingPage() {
     e.preventDefault();
     if (!form.customerId) { alert(sz.muhasebe.musteriSecin); return; }
     setSaving(true);
-    const res = await fetch('/api/muhasebe', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(form) });
+    const adet = sonAdet.current;
+    const gonder = form.type === 'SALE' && adet > 1 && form.product.trim() ? { ...form, product: `${adet} × ${form.product.trim()}` } : form;
+    const res = await fetch('/api/muhasebe', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(gonder) });
     if (res.ok) {
       resetForm();
       setShowForm(false); loadData(); if (selCust) loadDetail(selCust.id);
@@ -840,9 +863,24 @@ export default function AccountingPage() {
                   </div>
                 </div>
               )}
-              <div>
+              <div style={{display:'flex',gap:'0.4rem'}}>
+                {form.type === 'SALE' && (
+                  <div style={{width:'4.5rem',flexShrink:0}}>
+                    <label style={{...lbl,textAlign:'center'}}>{sz.muhasebe.adet}</label>
+                    <input type="number" min="1" step="1" inputMode="numeric" aria-label={sz.muhasebe.adet}
+                      style={{...inp,textAlign:'center',padding:'0.5rem 0.3rem'}} value={formAdet}
+                      onChange={e=>adetDegis(e.target.value)} onBlur={()=>{ if(formAdet==='') setFormAdet(String(sonAdet.current)); else if(adetSayi(formAdet)!==Number(formAdet)) setFormAdet(String(adetSayi(formAdet))); }} />
+                  </div>
+                )}
+                <div style={{flex:1,minWidth:0}}>
                 <label style={lbl}>{doldur(sz.muhasebe.tutar, { birim: b.simge })}</label>
                 <input required type="number" step="0.01" min="0" style={inp} value={form.amount} onChange={e => setForm({...form,amount:e.target.value})} placeholder="0.00" />
+                {form.type === 'SALE' && sonAdet.current > 1 && Number(form.amount) > 0 && (
+                  <div style={{fontSize:'0.72rem',color:'#6b7280',marginTop:'0.25rem'}}>
+                    {doldur(sz.muhasebe.adetBirim, { n: sonAdet.current, birim: b.para(Math.round(Number(form.amount) / sonAdet.current * 100) / 100) })}
+                  </div>
+                )}
+                </div>
               </div>
             </div>
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(11rem,1fr))',gap:'1rem',marginBottom:'1rem'}}>

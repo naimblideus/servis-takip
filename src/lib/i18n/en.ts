@@ -1305,6 +1305,8 @@ export const en: Sozluk = {
     adiylaEkle: 'Add a new customer named “{q}”',
     urunHizmet: 'Item/service *',
     stoktanSec: '(pick from stock or type)',
+    adet: 'Qty',
+    adetBirim: '{n} pcs × {birim}',
     stokAraYer: 'Search stock or type...',
     stokBulunamadi: 'No stock found',
     stokAdet: 'Stock: {n}',

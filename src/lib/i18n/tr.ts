@@ -1372,6 +1372,8 @@ export const tr = {
     adiylaEkle: '“{q}” adıyla yeni müşteri ekle',
     urunHizmet: 'Ürün/Hizmet *',
     stoktanSec: '(stoktan seç veya yaz)',
+    adet: 'Adet',
+    adetBirim: '{n} adet × {birim}',
     stokAraYer: 'Stoktan ara veya yaz...',
     stokBulunamadi: 'Stok bulunamadı',
     stokAdet: 'Stok: {n}',
