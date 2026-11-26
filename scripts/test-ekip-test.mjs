@@ -92,5 +92,12 @@ const tr = oku('src/lib/i18n/tr.ts'), en = oku('src/lib/i18n/en.ts');
 t('şerit örnek (seed) veri olduğunu söylüyor (TR/EN)', /ornekVeri: \{[\s\S]{0,400}örnek \(seed\) veridir/.test(tr) && /ornekVeri: \{[\s\S]{0,400}sample \(seed\) data/.test(en));
 t('ekip testine özel hata metni (TR/EN)', /TEST_HESABINDA_MESAJ_KAPALI:/.test(tr) && /TEST_HESABINDA_MESAJ_KAPALI:/.test(en));
 
+// KALICI (2026-11-26): kurulu ekip test hesabı gece silinmez; yalnız şifre güncellenir.
+const ana = tohum.slice(tohum.indexOf('async function main()'));
+t('★ kurulu ekip test hesabı gece yeniden kurulmuyor', /if \(bayi\.ekipTest\) \{[\s\S]{0,400}ekipTest: true, demo: true[\s\S]{0,600}continue;[\s\S]{0,40}\}[\s\S]{0,10}\}[\s\S]{0,10}sonuclar\.push\(await kur\(bayi\)\)/.test(ana));
+t('★ kalıcı hesapta şifre güncel EKIP_TEST_SIFRE ile yenileniyor', /updateMany\(\{[\s\S]{0,200}passwordHash: ozet, isActive: true/.test(ana) && /const ozet = await sifreOzeti\(bayi\)/.test(ana));
+t('★ herkese açık demo hâlâ her gece kuruluyor (yalnız ekipTest atlanıyor)', !/if \(!bayi\.ekipTest\)[\s\S]{0,50}continue/.test(ana) && /sonuclar\.push\(await kur\(bayi\)\)/.test(ana));
+t('şerit artık "her gece baştan kurulur" demiyor (TR/EN)', !/ornekVeri: \{[\s\S]{0,400}03:30/.test(tr) && !/ornekVeri: \{[\s\S]{0,400}03:30/.test(en));
+
 console.log(`\n${gecti} geçti, ${kaldi} kaldı`);
 process.exit(kaldi ? 1 : 0);

@@ -77,6 +77,8 @@ export const DEMO_TOHUM_SURUMU = '2026-11-10-matbaa-siparis-sayfasi';
  * EKIP_TEST_SIFRE en az 10 karakterse EKIP_TEST_SAYI kadar (varsayılan 5, en
  * çok 20) hesap kurulur. Şifre sonradan eklenince ya da sayı değişince gece
  * 03:30'u beklemeden ilk turda bir kez kurulur (ZamanlanmisIs 'ekip-test').
+ * KALICI (2026-11-26): kurulu ekip test hesabı gece tazelemesinde SİLİNMEZ;
+ * betik yalnız eksik olanı kurar, var olanın şifresini günceller.
  */
 export function ekipTestAyari(env: NodeJS.ProcessEnv = process.env): { sayi: number; donem: string } | null {
   if ((env.EKIP_TEST_SIFRE || '').trim().length < 10) return null;

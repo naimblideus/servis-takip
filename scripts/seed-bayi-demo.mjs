@@ -1658,7 +1658,27 @@ async function main() {
   console.log('\n═══ DEMO HESAPLARI KURULUYOR ═══');
 
   const sonuclar = [];
-  for (const bayi of HESAPLAR) sonuclar.push(await kur(bayi));
+  for (const bayi of HESAPLAR) {
+    // EKİP TEST HESAPLARI KALICI (kurucu kararı 2026-11-26): ekip (ör. muhasebe
+    // stajyeri) haftalarca aynı hesapta çalışıp karşılaştırma yapıyor; her gece
+    // silinmesi emeğini götürüyordu. Kurulu hesaba dokunulmaz, yalnız şifresi
+    // güncel EKIP_TEST_SIFRE'ye çekilir ve girişi açılır. Hesap yoksa ilk kez
+    // kurulur. Bir hesabı baştan kurmak için o bayi süper admin'den silinir;
+    // sonraki turda yeniden kurulur. Herkese açık demo her gece sıfırlanır.
+    if (bayi.ekipTest) {
+      const kurulu = await p.tenant.findFirst({ where: { slug: bayi.slug, ekipTest: true, demo: true }, select: { id: true } });
+      if (kurulu) {
+        const ozet = await sifreOzeti(bayi);
+        const g = await p.user.updateMany({
+          where: { tenantId: kurulu.id, email: { in: [patronEpostasi(bayi), teknisyenEpostasi(bayi)] } },
+          data: { passwordHash: ozet, isActive: true },
+        });
+        console.log(`\n═══ ${bayi.ad}: kalıcı ekip test hesabı, veri korundu (${g.count} kullanıcının şifresi güncel) ═══`);
+        continue;
+      }
+    }
+    sonuclar.push(await kur(bayi));
+  }
 
   // Ekip test hesabı kapatıldıysa (şifre kaldırıldı ya da sayı azaldı) fazla
   // kalanları SİLME: girişlerini kapat. Sorun bildirimleri ve veri durur.

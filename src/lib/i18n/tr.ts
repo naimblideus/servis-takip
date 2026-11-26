@@ -301,7 +301,7 @@ export const tr = {
   // Ekip test hesabı şeridi (components/OrnekVeriSeridi).
   ornekVeri: {
     etiket: 'Ekip test hesabı ·',
-    metin: 'Buradaki firma, müşteri, cihaz, fatura ve bütün rakamlar örnek (seed) veridir; gerçek bir bayiye ait değildir. Her gece 03:30’da baştan kurulur. Dışarıya SMS ya da WhatsApp gitmez.',
+    metin: 'Buradaki firma, müşteri, cihaz, fatura ve bütün rakamlar örnek (seed) veridir; gerçek bir bayiye ait değildir. Bu hesap sana ayrılmıştır; girdiğin kayıtlar silinmez. Dışarıya SMS ya da WhatsApp gitmez.',
   },
   demoOnizleme: {
     fatura: 'Demoda fatura kesilmez: demoyu aynı anda birçok kişi kullanıyor. Kendi hesabınızda bu düğme {musteri} müşterinin bu dönem faturasını ({tutar}) tek tıkla keser.',

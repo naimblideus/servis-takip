@@ -283,7 +283,7 @@ export const en: Sozluk = {
   // Team test account strip (components/OrnekVeriSeridi).
   ornekVeri: {
     etiket: 'Team test account ·',
-    metin: 'Every company, customer, device, invoice and number here is sample (seed) data and belongs to no real dealer. It is rebuilt every night at 03:30. No SMS or WhatsApp is sent out.',
+    metin: 'Every company, customer, device, invoice and number here is sample (seed) data and belongs to no real dealer. This account is yours; what you enter is kept. No SMS or WhatsApp is sent out.',
   },
   demoOnizleme: {
     fatura: 'No invoices are issued in the demo, because many people use it at once. In your own account this button issues this period’s invoices for {musteri} {musteri|customer|customers} ({tutar}) in one click.',
