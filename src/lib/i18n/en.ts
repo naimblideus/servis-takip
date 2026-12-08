@@ -2116,6 +2116,7 @@ export const en: Sozluk = {
     sayfaRenkli: 'Page price colour ({birim})',
     silSor: 'Delete the device “{n}”?',
     silinemedi: 'Could not delete: {n}',
+    faturasizSilSor: 'This device has {sayfa} {sayfa|page|pages} that {sayfa|is|are} not invoiced yet{tutar}.\nIf you delete it, {sayfa|this page|these pages} will never be invoiced.\n\nAre you sure you want to delete it anyway?',
     bilgiler: 'Device details',
     musteriZorunlu: 'Customer *',
     musteriAraYer: '🔍 Type a customer name or phone to search...',

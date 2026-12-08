@@ -69,12 +69,25 @@ export default function DeviceEditPanel({ device }: Props) {
 
     const deleteDevice = async () => {
         if (!confirm(doldur(t.cihaz.silSor, { n: `${device.brand} ${device.model}` }))) return;
-        const res = await fetch(`/api/devices/${device.id}`, { method: 'DELETE' });
+        let res = await fetch(`/api/devices/${device.id}`, { method: 'DELETE' });
+        // Faturalanmamış sayfası olan cihaz sessizce silinmez: kaç sayfa ve ne
+        // tutar gideceği söylenir, bayi "eminim" derse silinir (ör. makine
+        // değişti, iki ayrı makinenin sayaç farkı yanlışlıkla ücret oldu).
+        if (res.status === 409) {
+            const d = await res.json().catch(() => ({}));
+            if (d.code !== 'FATURASIZ_SAYFA') {
+                alert(doldur(t.cihaz.silinemedi, { n: d.error || t.genel.hata }));
+                return;
+            }
+            const tutar = Number(d.tutar) > 0 ? ` (${b.para(Number(d.tutar))})` : '';
+            if (!confirm(doldur(t.cihaz.faturasizSilSor, { sayfa: b.sayi(Number(d.sayfa) || 0), tutar }))) return;
+            res = await fetch(`/api/devices/${device.id}?zorla=1`, { method: 'DELETE' });
+        }
         if (res.ok) {
             router.push('/devices');
         } else {
-            const d = await res.json();
-            alert(doldur(t.cihaz.silinemedi, { n: d.error }));
+            const d = await res.json().catch(() => ({}));
+            alert(doldur(t.cihaz.silinemedi, { n: d.error || t.genel.hata }));
         }
     };
 

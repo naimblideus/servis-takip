@@ -6,19 +6,33 @@ import { normalizeBrandModel } from '@/lib/device-brands';
 import { oturumKullanicisi } from '@/lib/api-auth';
 import { sayfaUcretliMi } from '@/lib/invoicing';
 import { cihazAyriliyor } from '@/lib/okuma-sahibi';
+import { writeAudit, istekIp } from '@/lib/audit';
+
+type UcretBilgisi = { id: string; isRental: boolean; pricePerBlack: unknown; pricePerColor: unknown };
 
 /**
- * Cihazın faturalanmamış SAYFASI var mı (sayfa başı ücretli cihazda, farkı > 0 okuma)?
+ * Cihazın faturalanmamış SAYFALARI (sayfa başı ücretli cihazda, farkı > 0 okumalar):
+ * kaç sayfa ve ekranda görünen tutar. Yoksa null.
  * Böyle bir cihaz ücretsize çevrilirse ya da silinirse o sayfalar bir daha
  * hiçbir faturaya girmez ve Kaçan Gelir'den de düşer (orası yalnız ücretli
  * cihazları listeler) — iz bırakmadan kaybolur.
  */
-async function faturasizSayfaVar(tenantId: string, cihaz: { id: string; isRental: boolean; pricePerBlack: unknown; pricePerColor: unknown }): Promise<boolean> {
-    if (!sayfaUcretliMi(cihaz)) return false;
-    const n = await prisma.counterReading.count({
+async function faturasizSayfalar(tenantId: string, cihaz: UcretBilgisi): Promise<{ sayfa: number; tutar: number } | null> {
+    if (!sayfaUcretliMi(cihaz)) return null;
+    const t = await prisma.counterReading.aggregate({
         where: { tenantId, deviceId: cihaz.id, billed: false, OR: [{ deltaBlack: { gt: 0 } }, { deltaColor: { gt: 0 } }] },
+        _count: { _all: true },
+        _sum: { deltaBlack: true, deltaColor: true, calculatedCost: true },
     });
-    return n > 0;
+    if (t._count._all === 0) return null;
+    return {
+        sayfa: (t._sum.deltaBlack ?? 0) + (t._sum.deltaColor ?? 0),
+        tutar: Number(t._sum.calculatedCost ?? 0),
+    };
+}
+
+async function faturasizSayfaVar(tenantId: string, cihaz: UcretBilgisi): Promise<boolean> {
+    return (await faturasizSayfalar(tenantId, cihaz)) !== null;
 }
 
 /** "YYYY-AA-GG" → YEREL gece yarısı. UTC olarak okunursa gün sayısı kayar. */
@@ -137,16 +151,45 @@ export async function DELETE(
     try {
         const user = await oturumKullanicisi(session);
         if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        // Silme okumaları da siler: faturalanmamış sayfası olan cihaz silinirse o
-        // sayfalar bir daha faturalanamaz. Önce faturalanmalı (ya da okuma silinmeli).
+        // IDOR koruması: yalnızca bu tenant'ın cihazı silinebilir
         const cihaz = await prisma.device.findFirst({
             where: { id, tenantId: user.tenantId },
-            select: { id: true, isRental: true, pricePerBlack: true, pricePerColor: true },
+            select: { id: true, brand: true, model: true, serialNo: true, customerId: true, isRental: true, pricePerBlack: true, pricePerColor: true },
         });
-        if (cihaz && (await faturasizSayfaVar(user.tenantId, cihaz))) return ucHatasi('FATURALANMAMIS_SAYFA_VAR_SILINEMEZ', 409);
-        // IDOR koruması: yalnızca bu tenant'ın cihazı silinebilir
+        if (!cihaz) return ucHatasi('BULUNAMADI', 404);
+
+        // Silme okumaları da siler: faturalanmamış sayfası olan cihaz silinirse o
+        // sayfalar bir daha faturalanamaz. Bu SESSİZCE olmasın diye ilk istek
+        // reddedilir ve ekran kaç sayfa / ne tutar gideceğini söyleyip sorar.
+        // Bayi onaylarsa (?zorla=1) silinir. Sahadan örnek: makine değişti,
+        // yeni makinenin sayacı eski kayda yazıldı, iki ayrı makinenin sayaç
+        // farkı ücret gibi göründü — o fark gerçek değil, bayi silebilmeli.
+        const zorla = new URL(req.url).searchParams.get('zorla') === '1';
+        const faturasiz = await faturasizSayfalar(user.tenantId, cihaz);
+        if (faturasiz && !zorla) {
+            return ucHatasi('FATURALANMAMIS_SAYFA_VAR_SILINEMEZ', 409, {
+                ek: { code: 'FATURASIZ_SAYFA', sayfa: faturasiz.sayfa, tutar: faturasiz.tutar },
+            });
+        }
+
         const res = await prisma.device.deleteMany({ where: { id, tenantId: user.tenantId } });
         if (res.count === 0) return ucHatasi('BULUNAMADI', 404);
+        // Faturalanmadan giden sayfalar iz bıraksın: denetim kaydı cihazla
+        // birlikte silinmez (kiracıya bağlı). writeAudit hata fırlatmaz.
+        if (faturasiz) {
+            await writeAudit({
+                tenantId: user.tenantId,
+                userId: user.id,
+                action: 'CIHAZ_FATURASIZ_SAYFAYLA_SILINDI',
+                entityType: 'Device',
+                entityId: cihaz.id,
+                oldValue: {
+                    marka: cihaz.brand, model: cihaz.model, seriNo: cihaz.serialNo, musteriId: cihaz.customerId,
+                    faturasizSayfa: faturasiz.sayfa, faturasizTutar: faturasiz.tutar,
+                },
+                ipAddress: istekIp(req),
+            });
+        }
         return NextResponse.json({ ok: true });
     } catch (e: any) {
         return NextResponse.json({ error: e.message }, { status: 500 });
